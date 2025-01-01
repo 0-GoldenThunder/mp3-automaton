@@ -1,0 +1,16 @@
+{
+    "folders": [
+        {
+            "path": "C:/path/to/folder1",
+            "artist": "Artist1",
+            "album": "Album1",
+            "genre": "Pop"
+        },
+        {
+            "path": "C:/path/to/folder2",
+            "artist": "Artist2",
+            "album": "Album2",
+            "genre": "Rock"
+        }
+    ]
+}
