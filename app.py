@@ -1,4 +1,9 @@
+# pip install streamlit
+
 import streamlit as st
+
+# pip install watchdog mutagen
+
 import os
 import time
 from watchdog.observers import Observer
