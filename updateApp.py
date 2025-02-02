@@ -44,7 +44,7 @@ for new_file_path in watch_dir.rglob("*.mp3"):
 
         # Update additional metadata with ID3 directly
         audio_id3 = ID3(new_file_path)
-        audio_id3.add(TPUB(encoding=3, text=artist))
+        audio_id3.add(TPUB(encoding=3, text='Radio Ibnul Qoyyim'))
         audio_id3.save()
 
         print(f"Metadata updated for file: {new_file_path}")

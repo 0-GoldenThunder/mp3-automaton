@@ -1,3 +1,11 @@
 C:\Users\delig\VS code stuff\mp3bot\inputFolder\Rekaman qadf 2.txt
 inputFolder\Artist\Album\Album Artist\الحد (2).mp3
 inputFolder\Artist\Album\Album Artist\الحد (2).mp3
+inputFolder\Artist\Album\Album Artist\الحد (2).mp3
+inputFolder\Artist\Album\Album Artist\الحد (2).mp3
+inputFolder\Ust Mu'allim\Kitab Riyadush Shalihin\Pelajaran Umum\01_Hukum Sholat.mp3
+inputFolder\Artist\Album\Album Artist\الحد (2).mp3
+inputFolder\Ust Mu'allim\Kitab Riyadush Shalihin\Pelajaran Umum\01_Hukum Sholat.mp3
+inputFolder\Ust Mu'allim\Kitab Riyadush Shalihin\Pelajaran Umum\alarm-beep-2.mp3
+inputFolder\Ust Mu'allim\Kitab Riyadush Shalihin\Pelajaran Umum\Perjalanan Umrah & Ziarah Yaman.mp3
+inputFolder\Ust Mu'allim\Kitab Riyadush Shalihin\Pelajaran Umum\Ustadz Askary Bukan Imam Salafiyyin.mp3
