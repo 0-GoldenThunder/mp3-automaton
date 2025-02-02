@@ -3,7 +3,7 @@ from pathlib import Path
 from pydirwatch import listen
 
 # Define the directory to watch and the history file
-watch_dir = Path("test_dir")
+watch_dir = Path("./inputFolder")
 history_file = Path("history.txt")
 
 # Create the history file if it doesn't exist
