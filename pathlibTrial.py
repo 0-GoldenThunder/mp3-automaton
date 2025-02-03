@@ -1,125 +1,147 @@
-import traceback
-from pathlib import Path
-from mutagen.id3 import ID3, TIT2, TPE1, TALB, TCON, TCOM, TPE3, TPUB  # Import relevant ID3 classes
-from mutagen.easyid3 import EasyID3  # For handling common tags in mp3 files, you might need to install mutagen
 import time
-import pydirwatch  # Import pydirwatch for directory watching
+import traceback
+import logging
+import re
+from pathlib import Path
+from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TCOM, TPE3, TPUB
+from mutagen.easyid3 import EasyID3
+
+# Set up logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', handlers=[logging.FileHandler("file_store.log", encoding="utf-8"), logging.StreamHandler()])
 
 # Define the directory to watch and the history file
-watch_dir = Path("./inputFolder")  # Ensure this is a Path object
+watch_dir = Path("./inputFolder")
 history_file = Path("history.txt")
-log_file = Path("file_log.txt")  # Log file to record new file additions
 
-# Create the history file and log file if they don't exist
+# Create the history file if it doesn't exist
 history_file.touch(exist_ok=True)
-log_file.touch(exist_ok=True)
 
 # Read existing history
 with history_file.open("r", encoding="utf-8") as f:
     history = set(line.strip() for line in f)
 
-# Dictionary to store the modification time of files
-file_mod_times = {}
+class FileStore:
+    def __init__(self):
+        self.new_files = []
 
-def log_new_file(new_file_path):
-    """
-    Log the addition of a new file.
-    This function logs to a log file and also prints it to the console.
-    """
-    log_message = f"New file added: {new_file_path}"
-    
-    # Log to the file
-    with log_file.open("a", encoding="utf-8") as log:
-        log.write(log_message + "\n")
-    
-    # Also print to the console for immediate feedback
-    print(log_message)
+    def add_file(self, file_path):
+        self.new_files.append(file_path)
 
-def update_file_mod_times():
-    """
-    Update the dictionary with modification times of files in the watch directory.
-    """
-    for new_file_path in watch_dir.rglob("*.mp3"):
-        # Only process if it's a new file or the modification time has changed
-        mod_time = new_file_path.stat().st_mtime
-        if str(new_file_path) not in history and str(new_file_path) not in file_mod_times:
-            file_mod_times[str(new_file_path)] = mod_time
+    def has_new_files(self):
+        return len(self.new_files) > 0
 
-def process_file(new_file_path):
-    """
-    Process a new or modified MP3 file by updating its metadata.
-    """
+    def clear_files(self):
+        self.new_files.clear()
+
+file_store = FileStore()
+
+def log_existing_files():
+    # Log all files that already exist in the folder (including subfolders) at startup
+    for file_path in watch_dir.rglob("*.mp3"):
+        logging.info(f'{file_path} already been saved')
+
+def clean_title(filename):
+    # Remove numbers, underscores, and symbols from the beginning of the filename
+    title = re.sub(r'^[^A-Za-z]+', '', filename.stem)
+    return title
+
+def embed_picture(audio_id3, image_path):
     try:
-        # Extract metadata info from the file path
-        parts = new_file_path.parts
-        if len(parts) < 4:
-            print(f"Invalid path: {new_file_path}")
-            return
-
-        artist, album, album_artist = parts[-4], parts[-3], parts[-2]
-
-        try:
-            # Try loading existing tags with EasyID3
-            audio = EasyID3(new_file_path)
-        except:
-            # Create new ID3 tags if they don't exist
-            audio = ID3()
-            audio.save(new_file_path)
-            audio = EasyID3(new_file_path)
-
-        # Update metadata
-        audio['artist'] = artist
-        audio['album'] = album
-        audio['albumartist'] = album_artist
-        audio['conductor'] = artist
-        audio['composer'] = artist
-        audio.save()
-
-        # Update additional metadata with ID3 directly
-        audio_id3 = ID3(new_file_path)
-        audio_id3.add(TPUB(encoding=3, text='Radio Ibnul Qoyyim'))
-        audio_id3.save()
-
-        print(f"Metadata updated for file: {new_file_path}")
-
-        # Add to history if successful
-        history.add(str(new_file_path))
-
-        # Update the history file
-        with history_file.open("a", encoding="utf-8") as f:
-            f.write(f"{new_file_path}\n")
-
-        # Log the new file addition
-        log_new_file(new_file_path)
-
+        mime_type = 'image/jpeg' if image_path.suffix.lower() == '.jpg' else 'image/png'
+        logging.info(f'Embedding picture with MIME type: {mime_type}')
+        with open(image_path, 'rb') as img:
+            audio_id3['APIC'] = APIC(
+                encoding=3,  # 3 is for UTF-8
+                mime=mime_type,  # MIME type of the image
+                type=3,  # 3 is for the cover (front) image
+                desc=u'Cover',
+                data=img.read()
+            )
+        logging.info(f'Successfully embedded picture: {image_path}')
     except Exception as e:
-        # Handle exceptions without stopping the process
-        print(f"Error processing file {new_file_path}:")
+        logging.error(f'Error embedding picture {image_path}: {e}')
         traceback.print_exc()
 
-def watch_directory():
-    """
-    Function to watch the directory using pydirwatch and process the events.
-    """
-    print(f"Watching for new MP3 files in {watch_dir}...")
+def find_image_in_folder(folder_path):
+    # Find an image (jpg or png) in the folder
+    for image_extension in ['.jpg', '.png']:
+        for image_path in folder_path.glob(f'*{image_extension}'):
+            logging.info(f'Found image: {image_path}')
+            return image_path
+    return None
 
-    # Initialize the watcher with watch_dir as a Path object
-    watcher = pydirwatch.listen(watch_dir)
+def process_files():
+    global file_store
+    for new_file_path in watch_dir.rglob("*.mp3"):
+        if str(new_file_path) not in history:
+            file_store.add_file(new_file_path)
+            history.add(str(new_file_path))
 
-    # Iterate through the events generated by pydirwatch
-    try:
-        for event in watcher:
-            # Check if the event corresponds to a file (not a directory)
-            if event.is_directory: 
+def main():
+    global file_store
+    for new_file_path in file_store.new_files:
+        try:
+            # Extract metadata info from the file path
+            parts = new_file_path.parts
+            if len(parts) < 4:
+                logging.warning(f"Invalid path: {new_file_path}")
                 continue
+            
+            artist, album, album_artist = parts[-4], parts[-3], parts[-2]
 
-            # Handle file added or modified
-            if event.event_type in ['modified', 'created']:
-                process_file(Path(event.src_path))
+            # Clean title from filename
+            title = clean_title(new_file_path)
+            logging.info(f'Processed title: {title}')
 
-    except KeyboardInterrupt:
-        print("Process interrupted by user. Exiting...")
+            try:
+                # Try loading existing tags with EasyID3
+                audio = EasyID3(new_file_path)
+                logging.info(f'Successfully loaded EasyID3 tags for {new_file_path}')
+            except Exception as e:
+                # Create new ID3 tags if they don't exist
+                logging.warning(f'Failed to load EasyID3 tags for {new_file_path}, creating new tags: {e}')
+                audio = ID3()
+                audio.save(new_file_path)
+                audio = EasyID3(new_file_path)
 
-if __name__ == "__main__":
-    # Start watching the directory and processing events
-    watch_directory()
+            # Update metadata
+            audio['artist'] = artist
+            audio['album'] = album
+            audio['albumartist'] = album_artist
+            audio['title'] = title
+            audio['conductor'] = artist
+            audio['composer'] = artist
+            audio.save()
+            logging.info(f'Metadata updated for file: {new_file_path}')
+
+            # Embed picture if it exists in the folder
+            image_path = find_image_in_folder(new_file_path.parent)
+            if image_path:
+                audio_id3 = ID3(new_file_path)
+                embed_picture(audio_id3, image_path)
+                audio_id3.save()
+                logging.info(f'Picture embedded in {new_file_path}')
+            else:
+                logging.info(f'No image found in folder for {new_file_path}')
+
+            # Update the history file
+            with history_file.open("a", encoding="utf-8") as f:
+                f.write(f"{new_file_path}\n")
+        
+        except Exception as e:
+            # Handle exceptions without stopping the process
+            logging.error(f'Error processing file {new_file_path}: {e}')
+            traceback.print_exc()
+
+    # Clear the file store after processing
+    file_store.clear_files()
+
+# Log existing files at startup
+log_existing_files()
+
+# Continuous loop to watch for new files and process them
+while True:
+    process_files()
+    if file_store.has_new_files():
+        main()
+    time.sleep(10)  # Sleep for 10 seconds before checking again
