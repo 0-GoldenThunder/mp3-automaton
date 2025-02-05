@@ -7,3 +7,47 @@
 2025-02-03 12:47:45,013 - INFO - inputFolder\Artist\Album\Album Artist\الحد (2).mp3 already been saved
 2025-02-03 12:47:45,014 - INFO - inputFolder\Artist\Album\Album Artist\الحد 2.mp3 already been saved
 2025-02-03 12:47:45,014 - INFO - inputFolder\Artist\Album\Album Artist\الحد 3.mp3 already been saved
+2025-02-05 20:09:03,756 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2.mp3 already been saved
+2025-02-05 21:24:20,590 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy.mp3 already been saved
+2025-02-05 21:24:20,591 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2.mp3 already been saved
+2025-02-05 21:34:58,302 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (2).mp3 already been saved
+2025-02-05 21:34:58,303 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (3).mp3 already been saved
+2025-02-05 21:34:58,304 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy.mp3 already been saved
+2025-02-05 21:34:58,305 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2.mp3 already been saved
+2025-02-05 21:43:51,777 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (2).mp3 already been saved
+2025-02-05 21:43:51,778 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (3).mp3 already been saved
+2025-02-05 21:43:51,779 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (4).mp3 already been saved
+2025-02-05 21:43:51,780 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy.mp3 already been saved
+2025-02-05 21:43:51,780 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2.mp3 already been saved
+2025-02-05 21:44:21,792 - INFO - Processed title: Rekaman qadf 2 - Copy (5)
+2025-02-05 21:44:21,819 - WARNING - Failed to load EasyID3 tags for inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (5).mp3, creating new tags: 'inputFolder\\Artist\\Album\\Album Artist\\Rekaman qadf 2 - Copy (5).mp3' doesn't start with an ID3 tag
+2025-02-05 21:44:21,853 - INFO - Metadata updated for file: inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (5).mp3
+2025-02-05 21:44:21,878 - INFO - Successfully embedded picture: inputFolder\Artist\Album\Album Artist\cover.jpg
+2025-02-05 21:44:21,901 - INFO - Picture embedded in inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (5).mp3
+2025-02-05 21:47:53,007 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (2).mp3 already been saved
+2025-02-05 21:47:53,008 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (3).mp3 already been saved
+2025-02-05 21:47:53,009 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (4).mp3 already been saved
+2025-02-05 21:47:53,009 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (5).mp3 already been saved
+2025-02-05 21:47:53,010 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy.mp3 already been saved
+2025-02-05 21:47:53,011 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2.mp3 already been saved
+2025-02-05 21:48:03,016 - INFO - Processed title: Rekaman qadf 2 - Copy (6)
+2025-02-05 21:48:03,046 - WARNING - Failed to load EasyID3 tags for inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (6).mp3, creating new tags: 'inputFolder\\Artist\\Album\\Album Artist\\Rekaman qadf 2 - Copy (6).mp3' doesn't start with an ID3 tag
+2025-02-05 21:48:03,082 - INFO - Metadata updated for file: inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (6).mp3
+2025-02-05 21:48:03,085 - INFO - Found image: inputFolder\Artist\Album\Album Artist\cover.jpg
+2025-02-05 21:48:03,112 - INFO - Embedding picture with MIME type: image/jpeg
+2025-02-05 21:48:03,118 - INFO - Successfully embedded picture: inputFolder\Artist\Album\Album Artist\cover.jpg
+2025-02-05 21:48:03,143 - INFO - Picture embedded in inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (6).mp3
+2025-02-05 21:56:57,457 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (2).mp3 already been saved
+2025-02-05 21:56:57,458 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (3).mp3 already been saved
+2025-02-05 21:56:57,458 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (4).mp3 already been saved
+2025-02-05 21:56:57,459 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (5).mp3 already been saved
+2025-02-05 21:56:57,459 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (6).mp3 already been saved
+2025-02-05 21:56:57,460 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy.mp3 already been saved
+2025-02-05 21:56:57,461 - INFO - inputFolder\Artist\Album\Album Artist\Rekaman qadf 2.mp3 already been saved
+2025-02-05 21:57:07,465 - INFO - Processed title: Rekaman qadf 2 - Copy (7)
+2025-02-05 21:57:07,487 - WARNING - Failed to load EasyID3 tags for inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (7).mp3, creating new tags: 'inputFolder\\Artist\\Album\\Album Artist\\Rekaman qadf 2 - Copy (7).mp3' doesn't start with an ID3 tag
+2025-02-05 21:57:07,511 - INFO - Metadata updated for file: inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (7).mp3
+2025-02-05 21:57:07,513 - INFO - Found image: inputFolder\Artist\Album\Album Artist\cover.jpg
+2025-02-05 21:57:07,537 - INFO - Embedding picture with MIME type: image/jpeg
+2025-02-05 21:57:07,541 - INFO - Successfully embedded picture: inputFolder\Artist\Album\Album Artist\cover.jpg
+2025-02-05 21:57:07,561 - INFO - Picture embedded in inputFolder\Artist\Album\Album Artist\Rekaman qadf 2 - Copy (7).mp3

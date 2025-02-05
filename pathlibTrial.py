@@ -1,8 +1,9 @@
 import time
 import traceback
 import logging
+import re
 from pathlib import Path
-from mutagen.id3 import ID3, TPUB
+from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TCOM, TPE3, TPUB
 from mutagen.easyid3 import EasyID3
 
 # Set up logging
@@ -39,6 +40,36 @@ def log_existing_files():
     for file_path in watch_dir.rglob("*.mp3"):
         logging.info(f'{file_path} already been saved')
 
+def clean_title(filename):
+    # Remove numbers, underscores, and symbols from the beginning of the filename
+    title = re.sub(r'^[^A-Za-z]+', '', filename.stem)
+    return title
+
+def embed_picture(audio_id3, image_path):
+    try:
+        mime_type = 'image/jpeg' if image_path.suffix.lower() == '.jpg' else 'image/png'
+        logging.info(f'Embedding picture with MIME type: {mime_type}')
+        with open(image_path, 'rb') as img:
+            audio_id3['APIC'] = APIC(
+                encoding=3,  # 3 is for UTF-8
+                mime=mime_type,  # MIME type of the image
+                type=3,  # 3 is for the cover (front) image
+                desc=u'Cover',
+                data=img.read()
+            )
+        logging.info(f'Successfully embedded picture: {image_path}')
+    except Exception as e:
+        logging.error(f'Error embedding picture {image_path}: {e}')
+        traceback.print_exc()
+
+def find_image_in_folder(folder_path):
+    # Find an image (jpg or png) in the folder
+    for image_extension in ['.jpg', '.png']:
+        for image_path in folder_path.glob(f'*{image_extension}'):
+            logging.info(f'Found image: {image_path}')
+            return image_path
+    return None
+
 def process_files():
     global file_store
     for new_file_path in watch_dir.rglob("*.mp3"):
@@ -53,16 +84,22 @@ def main():
             # Extract metadata info from the file path
             parts = new_file_path.parts
             if len(parts) < 4:
-                print(f"Invalid path: {new_file_path}")
+                logging.warning(f"Invalid path: {new_file_path}")
                 continue
             
             artist, album, album_artist = parts[-4], parts[-3], parts[-2]
 
+            # Clean title from filename
+            title = clean_title(new_file_path)
+            logging.info(f'Processed title: {title}')
+
             try:
                 # Try loading existing tags with EasyID3
                 audio = EasyID3(new_file_path)
-            except:
+                logging.info(f'Successfully loaded EasyID3 tags for {new_file_path}')
+            except Exception as e:
                 # Create new ID3 tags if they don't exist
+                logging.warning(f'Failed to load EasyID3 tags for {new_file_path}, creating new tags: {e}')
                 audio = ID3()
                 audio.save(new_file_path)
                 audio = EasyID3(new_file_path)
@@ -71,16 +108,21 @@ def main():
             audio['artist'] = artist
             audio['album'] = album
             audio['albumartist'] = album_artist
+            audio['title'] = title
             audio['conductor'] = artist
             audio['composer'] = artist
             audio.save()
+            logging.info(f'Metadata updated for file: {new_file_path}')
 
-            # Update additional metadata with ID3 directly
-            audio_id3 = ID3(new_file_path)
-            audio_id3.add(TPUB(encoding=3, text=artist))
-            audio_id3.save()
-
-            print(f"Metadata updated for file: {new_file_path}")
+            # Embed picture if it exists in the folder
+            image_path = find_image_in_folder(new_file_path.parent)
+            if image_path:
+                audio_id3 = ID3(new_file_path)
+                embed_picture(audio_id3, image_path)
+                audio_id3.save()
+                logging.info(f'Picture embedded in {new_file_path}')
+            else:
+                logging.info(f'No image found in folder for {new_file_path}')
 
             # Update the history file
             with history_file.open("a", encoding="utf-8") as f:
@@ -88,6 +130,7 @@ def main():
         
         except Exception as e:
             # Handle exceptions without stopping the process
+            logging.error(f'Error processing file {new_file_path}: {e}')
             traceback.print_exc()
 
     # Clear the file store after processing
