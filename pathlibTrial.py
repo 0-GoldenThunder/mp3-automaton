@@ -48,7 +48,6 @@ def clean_title(filename):
 def embed_picture(audio_id3, image_path):
     try:
         mime_type = 'image/jpeg' if image_path.suffix.lower() == '.jpg' else 'image/png'
-        logging.info(f'Embedding picture with MIME type: {mime_type}')
         with open(image_path, 'rb') as img:
             audio_id3['APIC'] = APIC(
                 encoding=3,  # 3 is for UTF-8
@@ -57,7 +56,7 @@ def embed_picture(audio_id3, image_path):
                 desc=u'Cover',
                 data=img.read()
             )
-        logging.info(f'Successfully embedded picture: {image_path}')
+            audio_id3.save(v2_version=3)
     except Exception as e:
         logging.error(f'Error embedding picture {image_path}: {e}')
         traceback.print_exc()
@@ -91,12 +90,10 @@ def main():
 
             # Clean title from filename
             title = clean_title(new_file_path)
-            logging.info(f'Processed title: {title}')
 
             try:
                 # Try loading existing tags with EasyID3
                 audio = EasyID3(new_file_path)
-                logging.info(f'Successfully loaded EasyID3 tags for {new_file_path}')
             except Exception as e:
                 # Create new ID3 tags if they don't exist
                 logging.warning(f'Failed to load EasyID3 tags for {new_file_path}, creating new tags: {e}')
@@ -111,16 +108,14 @@ def main():
             audio['title'] = title
             audio['conductor'] = artist
             audio['composer'] = artist
-            audio.save()
-            logging.info(f'Metadata updated for file: {new_file_path}')
+            audio.save(v2_version=3)
 
             # Embed picture if it exists in the folder
             image_path = find_image_in_folder(new_file_path.parent)
             if image_path:
                 audio_id3 = ID3(new_file_path)
                 embed_picture(audio_id3, image_path)
-                audio_id3.save()
-                logging.info(f'Picture embedded in {new_file_path}')
+                audio_id3.save(v2_version=3)
             else:
                 logging.info(f'No image found in folder for {new_file_path}')
 
