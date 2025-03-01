@@ -41,7 +41,7 @@ class FileStore:
 file_store = FileStore()
 
 def log_existing_files():
-    logging.info(f'Mp3 bot program start.\n Hello user! you may not know us but, we hope you do your best for our community')
+    logging.info(f'\n--------------------------------------------\nMp3 bot program start.\n--------------------------------------------\n\n////////////////////////////////////////////////////////////////// \nHello user! you may not know us but, we hope you do your best for our community\n//////////////////////////////////////////////////////////////////\n')
     # Log all files that already exist in the folder (including subfolders) at startup
     for file_path in watch_dir.rglob("*.mp3"):
         logging.info(f'{file_path} already been saved')
