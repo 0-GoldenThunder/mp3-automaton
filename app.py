@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TCOM, TPE3, TPUB
 from mutagen.easyid3 import EasyID3
+from pydub import AudioSegment
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', handlers=[logging.FileHandler("file_store.log", encoding="utf-8"), logging.StreamHandler()])
@@ -15,6 +16,10 @@ history_file = Path("history.txt")
 
 # Create the history file if it doesn't exist
 history_file.touch(exist_ok=True)
+
+# Create the share folder if it doesn't exist
+share_dir = Path("./share")
+share_dir.mkdir(exist_ok=True)
 
 # Read existing history
 with history_file.open("r", encoding="utf-8") as f:
@@ -36,6 +41,7 @@ class FileStore:
 file_store = FileStore()
 
 def log_existing_files():
+    logging.info(f'Mp3 bot program start.\n Hello user! you may not know us but, we hope you do your best for our community')
     # Log all files that already exist in the folder (including subfolders) at startup
     for file_path in watch_dir.rglob("*.mp3"):
         logging.info(f'{file_path} already been saved')
@@ -76,6 +82,27 @@ def process_files():
             file_store.add_file(new_file_path)
             history.add(str(new_file_path))
 
+def create_lightweight_version(audio_path):
+    try:
+        audio = AudioSegment.from_file(audio_path)
+        bitrate = "46k"  # Set bitrate to around 46 kbps
+        output_path = share_dir / audio_path.name
+        audio.export(output_path, format="mp3", bitrate=bitrate)
+
+        # Copy metadata from original file to lightweight version
+        original_tags = ID3(audio_path)
+        lightweight_tags = ID3(output_path)
+
+        for tag in original_tags.keys():
+            lightweight_tags[tag] = original_tags[tag]
+
+        lightweight_tags.save(v2_version=3)
+
+        logging.info(f'Created lightweight version with metadata: {output_path}')
+    except Exception as e:
+        logging.error(f'Error creating lightweight version for {audio_path}: {e}')
+        traceback.print_exc()
+
 def main():
     global file_store
     for new_file_path in file_store.new_files:
@@ -96,7 +123,7 @@ def main():
                 audio = EasyID3(new_file_path)
             except Exception as e:
                 # Create new ID3 tags if they don't exist
-                logging.warning(f'Failed to load EasyID3 tags for {new_file_path}, creating new tags: {e}')
+                logging.warning(f'Failed to load EasyID3 tags for {new_file_path}, creating new tags: {e}, but it just a gimmick and dont worry. Have a nice day sir!')
                 audio = ID3()
                 audio.save(new_file_path)
                 audio = EasyID3(new_file_path)
@@ -118,6 +145,9 @@ def main():
                 audio_id3.save(v2_version=3)
             else:
                 logging.info(f'No image found in folder for {new_file_path}')
+            
+            # Create lightweight version of the audio file
+            create_lightweight_version(new_file_path)
 
             # Update the history file
             with history_file.open("a", encoding="utf-8") as f:
