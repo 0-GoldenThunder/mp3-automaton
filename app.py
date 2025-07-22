@@ -6,20 +6,23 @@ from pathlib import Path
 from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TCOM, TPE3, TPUB
 from mutagen.easyid3 import EasyID3
 from pydub import AudioSegment
+from mutagen.id3 import POPM
+
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', handlers=[logging.FileHandler("file_store.log", encoding="utf-8"), logging.StreamHandler()])
 
-# Define the directory to watch and the history file
-watch_dir = Path("./inputFolder")
-history_file = Path("history.txt")
+####################### Define the directory to watch and the history file ##############################
+
+watch_dir = Path("B:/@MAIN AUDIO FOLDER") # sesuaikan dengan nama folder yang akan digunakan untuk menyimpan rekaman
+history_file = Path("history.txt") # jangan dirubah
 
 # Create the history file if it doesn't exist
 history_file.touch(exist_ok=True)
 
-# Create the share folder if it doesn't exist
-share_dir = Path("./share")
-share_dir.mkdir(exist_ok=True)
+####################### Create the share folder if it doesn't exist #####################################
+share_dir = Path("B:/Share") # sesuaikan dengan nama folder yang akan digunakan untuk rekaman-rekaman share telegram
+share_dir.mkdir(exist_ok=True) # jangan dirubah
 
 # Read existing history
 with history_file.open("r", encoding="utf-8") as f:
@@ -50,6 +53,18 @@ def clean_title(filename):
     # Remove numbers, underscores, and symbols from the beginning of the filename
     title = re.sub(r'^[^A-Za-z]+', '', filename.stem)
     return title
+
+def extract_dkm_segment(album_str):
+    # Find substring starting with 'DKM' (case-sensitive), capturing everything after
+    match = re.search(r'(DKM.*)', album_str)
+    return match.group(1).strip() if match else False
+
+def extract_conductor_from_album(album_str):
+    # Example: If album is "Kajian - Ustadz Ahmad", you might want to extract "Ustadz Ahmad"
+    match = re.search(r'-\s*(.+)', album_str)
+    if match:
+        return match.group(1).strip()
+    return None
 
 def embed_picture(audio_id3, image_path):
     try:
@@ -133,9 +148,25 @@ def main():
             audio['album'] = album
             audio['albumartist'] = album_artist
             audio['title'] = title
-            audio['conductor'] = artist
-            audio['composer'] = artist
+
+            dkm_segment = extract_dkm_segment(album)
+            audio['conductor'] = f"{dkm_segment} " if dkm_segment else "DKM Masjid Zaadul Ma'aad Balikpapan"
+
+            audio['composer'] = "Studio Ibnul Qoyyim Balikpapan"
             audio.save(v2_version=3)
+
+            # Example: set POPM (Popularimeter) frame
+            # Email is a unique identifier, rating is 0–255, play count optional
+            audio_id3 = ID3(new_file_path)
+            audio_id3.add(
+                POPM(email='mp3Bot@localhost', rating=128, count=0)  # rating: 1–255 (e.g. 128 = medium rating)
+            )
+            audio_id3.save(v2_version=3)
+
+            # Save TPUB (publisher) using ID3 directly
+            id3_tags = ID3(new_file_path)
+            id3_tags.add(TPUB(encoding=3, text="Thalab Ilmu Syar'i"))
+            id3_tags.save(v2_version=3)
 
             # Embed picture if it exists in the folder
             image_path = find_image_in_folder(new_file_path.parent)
@@ -147,7 +178,7 @@ def main():
                 logging.info(f'No image found in folder for {new_file_path}')
             
             # Create lightweight version of the audio file
-            create_lightweight_version(new_file_path)
+            # create_lightweight_version(new_file_path)
 
             # Update the history file
             with history_file.open("a", encoding="utf-8") as f:
