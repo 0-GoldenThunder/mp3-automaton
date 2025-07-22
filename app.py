@@ -14,14 +14,14 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 
 ####################### Define the directory to watch and the history file ##############################
 
-watch_dir = Path("B:/@MAIN AUDIO FOLDER") # sesuaikan dengan nama folder yang akan digunakan untuk menyimpan rekaman
+watch_dir = Path("inputFolder") # sesuaikan dengan nama folder yang akan digunakan untuk menyimpan rekaman
 history_file = Path("history.txt") # jangan dirubah
 
 # Create the history file if it doesn't exist
 history_file.touch(exist_ok=True)
 
 ####################### Create the share folder if it doesn't exist #####################################
-share_dir = Path("B:/Share") # sesuaikan dengan nama folder yang akan digunakan untuk rekaman-rekaman share telegram
+share_dir = Path("share") # sesuaikan dengan nama folder yang akan digunakan untuk rekaman-rekaman share telegram
 share_dir.mkdir(exist_ok=True) # jangan dirubah
 
 # Read existing history
@@ -44,15 +44,24 @@ class FileStore:
 file_store = FileStore()
 
 def log_existing_files():
+    # Intro message
     logging.info(f'\n--------------------------------------------\nMp3 bot program start.\n--------------------------------------------\n\n////////////////////////////////////////////////////////////////// \nHello user! you may not know us but, we hope you do your best for our community\n//////////////////////////////////////////////////////////////////\n')
     # Log all files that already exist in the folder (including subfolders) at startup
     for file_path in watch_dir.rglob("*.mp3"):
-        logging.info(f'{file_path} already been saved')
+        if str(file_path) not in history:
+            logging.info(f'"{file_path}" has not been saved yet')
+        # else:
+            # logging.info(f'"{file_path}" already been saved')
 
 def clean_title(filename):
     # Remove numbers, underscores, and symbols from the beginning of the filename
-    title = re.sub(r'^[^A-Za-z]+', '', filename.stem)
+    title = re.sub(r'^\d+_', '', filename.stem)
     return title
+
+def clean_numbers(value):
+        if isinstance(value, str):
+            return re.sub(r'^\d+[_\-\s]*', '', value)
+        return value
 
 def extract_dkm_segment(album_str):
     # Find substring starting with 'DKM' (case-sensitive), capturing everything after
@@ -85,7 +94,7 @@ def embed_picture(audio_id3, image_path):
 def find_image_in_folder(folder_path):
     # Find an image (jpg or png) in the folder
     for image_extension in ['.jpg', '.png']:
-        for image_path in folder_path.glob(f'*{image_extension}'):
+        for image_path in folder_path.glob(f'cover{image_extension}'):
             logging.info(f'Found image: {image_path}')
             return image_path
     return None
@@ -128,7 +137,8 @@ def main():
                 logging.warning(f"Invalid path: {new_file_path}")
                 continue
             
-            artist, album, album_artist = parts[-4], parts[-3], parts[-2]
+            # Clean number order from artist and album
+            artist, album, album_artist = parts[-4], parts[-3],  parts[-2]
 
             # Clean title from filename
             title = clean_title(new_file_path)
@@ -144,9 +154,9 @@ def main():
                 audio = EasyID3(new_file_path)
 
             # Update metadata
-            audio['artist'] = artist
-            audio['album'] = album
-            audio['albumartist'] = album_artist
+            audio['artist'] = clean_numbers(artist)
+            audio['album'] = clean_numbers(album)
+            audio['albumartist'] = clean_numbers(album_artist)
             audio['title'] = title
 
             dkm_segment = extract_dkm_segment(album)
@@ -167,6 +177,9 @@ def main():
             id3_tags = ID3(new_file_path)
             id3_tags.add(TPUB(encoding=3, text="Thalab Ilmu Syar'i"))
             id3_tags.save(v2_version=3)
+
+            # Log success message when metadata editing is complete
+            logging.info(f'"{new_file_path.name}" successfully edited')
 
             # Embed picture if it exists in the folder
             image_path = find_image_in_folder(new_file_path.parent)
