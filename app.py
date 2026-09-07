@@ -1,3 +1,6 @@
+import json
+import os
+import sys
 import time
 import traceback
 import logging
@@ -5,24 +8,93 @@ import re
 from pathlib import Path
 from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TCOM, TPE3, TPUB
 from mutagen.easyid3 import EasyID3
-from pydub import AudioSegment
 from mutagen.id3 import POPM
 
 
-# Set up logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', handlers=[logging.FileHandler("file_store.log", encoding="utf-8"), logging.StreamHandler()])
+def app_data_dir():
+    # Windows-style unique per-user app dir. Frozen (installed) app uses the
+    # Linux equivalent of %APPDATA%; dev-from-source keeps project-relative
+    # paths so the git tree stays clean.
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
+            return base / "mp3-automaton"
+        xdg = os.environ.get("XDG_DATA_HOME")
+        return Path(xdg).joinpath("mp3-automaton") if xdg else Path.home() / ".local" / "share" / "mp3-automaton"
+    return Path(__file__).resolve().parent
+
+
+def app_config_dir():
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            base = Path(os.environ.get("APPDATA", Path.home()))
+            return base / "mp3-automaton"
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        return Path(xdg).joinpath("mp3-automaton") if xdg else Path.home() / ".config" / "mp3-automaton"
+    return app_data_dir()
+
+
+BASE_DIR = app_data_dir()
+CONFIG_DIR = app_config_dir()
+BASE_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+# Set up logging. StreamHandler only when a live stdout exists (windowed/frozen).
+_handlers = [logging.FileHandler(BASE_DIR / "file_store.log", encoding="utf-8")]
+if sys.stdout is not None:
+    _handlers.append(logging.StreamHandler())
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', handlers=_handlers)
+
+# Allow the UI/tests to forward log records (e.g. to a Qt pane) without stdout.
+def add_log_handler(handler):
+    logging.getLogger().addHandler(handler)
+
+
+####################### Settings ################################################
+
+def load_settings():
+    path = CONFIG_DIR / "settings.json"
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def save_settings(settings):
+    path = CONFIG_DIR / "settings.json"
+    path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+
+_settings = load_settings()
+
+# ponytail: dev-only feature, never surfaced in UI
+ENABLE_LIGHTWEIGHT = os.environ.get("MP3BOT_DEV_LIGHTWEIGHT") == "1"
 
 ####################### Define the directory to watch and the history file ##############################
 
-watch_dir = Path("inputFolder") # sesuaikan dengan nama folder yang akan digunakan untuk menyimpan rekaman
-history_file = Path("history.txt") # jangan dirubah
+watch_dir = Path(_settings.get("watch_dir", str(BASE_DIR / "inputFolder")))  # sesuaikan dengan nama folder yang akan digunakan untuk menyimpan rekaman
+history_file = BASE_DIR / "history.txt"  # jangan dirubah
+
+def set_watch_dir(path):
+    global watch_dir
+    watch_dir = Path(path)
+    _settings["watch_dir"] = str(watch_dir)
+    save_settings(_settings)
+
+
+def set_interval(seconds):
+    _settings["interval"] = int(seconds)
+    save_settings(_settings)
 
 # Create the history file if it doesn't exist
 history_file.touch(exist_ok=True)
 
 ####################### Create the share folder if it doesn't exist #####################################
-share_dir = Path("share") # sesuaikan dengan nama folder yang akan digunakan untuk rekaman-rekaman share telegram
-share_dir.mkdir(exist_ok=True) # jangan dirubah
+share_dir = BASE_DIR / "share"  # sesuaikan dengan nama folder yang akan digunakan untuk rekaman-rekaman share telegram
+share_dir.mkdir(exist_ok=True)  # jangan dirubah
 
 # Read existing history
 with history_file.open("r", encoding="utf-8") as f:
@@ -108,6 +180,14 @@ def process_files():
 
 def create_lightweight_version(audio_path):
     try:
+        # ponytail: pydub+ffmpeg only needed here; import lazily to keep startup clean
+        from pydub import AudioSegment
+        try:
+            import imageio_ffmpeg
+            AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
+            AudioSegment.ffprobe = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            pass
         audio = AudioSegment.from_file(audio_path)
         bitrate = "46k"  # Set bitrate to around 46 kbps
         output_path = share_dir / audio_path.name
@@ -190,8 +270,9 @@ def main():
             else:
                 logging.info(f'No image found in folder for {new_file_path}')
             
-            # Create lightweight version of the audio file
-            # create_lightweight_version(new_file_path)
+            # ponytail: lightweight version is dev-only, opt in via env var
+            if ENABLE_LIGHTWEIGHT:
+                create_lightweight_version(new_file_path)
 
             # Update the history file
             with history_file.open("a", encoding="utf-8") as f:
@@ -205,12 +286,19 @@ def main():
     # Clear the file store after processing
     file_store.clear_files()
 
-# Log existing files at startup
-log_existing_files()
-
-# Continuous loop to watch for new files and process them
-while True:
+def process_once():
     process_files()
     if file_store.has_new_files():
         main()
-    time.sleep(10)  # Sleep for 10 seconds before checking again
+
+def run_forever(interval=None):
+    if interval is None:
+        interval = int(_settings.get("interval", 10))
+    log_existing_files()
+    while True:
+        process_once()
+        time.sleep(interval)
+
+if __name__ == "__main__":
+    log_existing_files()
+    run_forever()
