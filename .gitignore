@@ -1,8 +1,12 @@
 .venv/
 build/
 dist/
+dist.7z
 __pycache__/
 *.spec
 *.log
 *.egg-info/
 settings.json
+history.txt
+inputFolder/
+share/

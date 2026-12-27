@@ -1,0 +1,5 @@
+PySide6==6.11.2
+mutagen==1.48.1
+pydub==0.25.1
+audioop-lts==0.2.2
+imageio-ffmpeg==0.6.0
