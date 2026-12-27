@@ -21,14 +21,14 @@ python3 -m venv .venv
 
 ## Download and run the Linux release
 
-The first release targets Linux x86-64:
+The Linux release targets x86-64:
 
 ```bash
-curl -LO https://github.com/0-GoldenThunder/mp3-automaton/releases/download/v1.0.0/mp3-automaton-v1.0.0-linux-x86_64
-curl -LO https://github.com/0-GoldenThunder/mp3-automaton/releases/download/v1.0.0/mp3-automaton-v1.0.0-linux-x86_64.sha256
-sha256sum -c mp3-automaton-v1.0.0-linux-x86_64.sha256
-chmod +x mp3-automaton-v1.0.0-linux-x86_64
-./mp3-automaton-v1.0.0-linux-x86_64
+curl -LO https://github.com/0-GoldenThunder/mp3-automaton/releases/download/v1.1.0/mp3-automaton-v1.1.0-linux-x86_64
+curl -LO https://github.com/0-GoldenThunder/mp3-automaton/releases/download/v1.1.0/mp3-automaton-v1.1.0-linux-x86_64.sha256
+sha256sum -c mp3-automaton-v1.1.0-linux-x86_64.sha256
+chmod +x mp3-automaton-v1.1.0-linux-x86_64
+./mp3-automaton-v1.1.0-linux-x86_64
 ```
 
 The frozen app was smoke-tested on WSL2/WSLg with Wayland. Other Linux
