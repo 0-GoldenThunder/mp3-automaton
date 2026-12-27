@@ -70,6 +70,272 @@ def save_settings(settings):
 
 _settings = load_settings()
 
+
+####################### Metadata mapping ######################################
+
+METADATA_FIELDS = (
+    ("artist", "Artist"),
+    ("album", "Album"),
+    ("albumartist", "Album artist"),
+    ("title", "Title"),
+    ("conductor", "DKM / Conductor"),
+    ("composer", "Composer"),
+    ("publisher", "Publisher"),
+    ("rating", "Rating"),
+)
+METADATA_FIELD_LABELS = dict(METADATA_FIELDS)
+METADATA_SOURCES = ("disabled", "folder", "filename", "fixed", "auto")
+
+
+def default_metadata_config():
+    return {
+        "skip_folders": 0,
+        "embed_cover": True,
+        "fields": {
+            "artist": {"source": "folder", "index": 1, "fixed": "", "default": "", "trim": True},
+            "album": {"source": "folder", "index": 2, "fixed": "", "default": "", "trim": True},
+            "albumartist": {"source": "folder", "index": 3, "fixed": "", "default": "", "trim": True},
+            "title": {"source": "filename", "index": None, "fixed": "", "default": "", "trim": True},
+            "conductor": {
+                "source": "auto", "index": None, "fixed": "",
+                "default": "DKM Masjid Zaadul Ma'aad Balikpapan", "trim": False,
+            },
+            "composer": {
+                "source": "fixed", "index": None, "fixed": "Studio Ibnul Qoyyim Balikpapan",
+                "default": "Studio Ibnul Qoyyim Balikpapan", "trim": False,
+            },
+            "publisher": {
+                "source": "fixed", "index": None, "fixed": "Thalab Ilmu Syar'i",
+                "default": "Thalab Ilmu Syar'i", "trim": False,
+            },
+            "rating": {
+                "source": "fixed", "index": None, "fixed": "128",
+                "default": "128", "trim": False,
+            },
+        },
+    }
+
+
+def _normalize_metadata_config(raw):
+    cfg = default_metadata_config()
+    if not isinstance(raw, dict):
+        return cfg
+    try:
+        cfg["skip_folders"] = max(0, int(raw.get("skip_folders", 0)))
+    except (TypeError, ValueError):
+        pass
+    cfg["embed_cover"] = bool(raw.get("embed_cover", cfg["embed_cover"]))
+    raw_fields = raw.get("fields")
+    if not isinstance(raw_fields, dict):
+        return cfg
+    for key, default_spec in cfg["fields"].items():
+        item = raw_fields.get(key)
+        if not isinstance(item, dict):
+            continue
+        source = item.get("source", default_spec["source"])
+        if source not in METADATA_SOURCES or (source == "auto" and key != "conductor"):
+            source = "disabled"
+        index = item.get("index", default_spec["index"])
+        try:
+            index = int(index) if index not in (None, "") else None
+        except (TypeError, ValueError):
+            index = default_spec["index"]
+        if source == "folder" and (index is None or index < 1):
+            index = default_spec["index"] if default_spec["index"] else 1
+        fixed = item.get("fixed", default_spec["fixed"])
+        default = item.get("default", default_spec["default"])
+        cfg["fields"][key] = {
+            "source": source,
+            "index": index,
+            "fixed": "" if fixed is None else str(fixed),
+            "default": "" if default is None else str(default),
+            "trim": bool(item.get("trim", default_spec["trim"])),
+        }
+    return cfg
+
+
+def _rating_value(value):
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if 0 <= number <= 255 else None
+
+
+def validate_metadata_config(raw):
+    cfg = _normalize_metadata_config(raw)
+    errors = []
+    used_sources = {}
+    for key, label in METADATA_FIELDS:
+        spec = cfg["fields"][key]
+        source = spec["source"]
+        if source == "folder":
+            index = spec["index"]
+            if index is None or index < 1:
+                errors.append(f"{label}: folder number must be 1 or more.")
+            elif index <= cfg["skip_folders"]:
+                errors.append(f"{label}: Folder {index} is skipped.")
+            if index:
+                used_sources.setdefault(("folder", index), []).append(label)
+        elif source == "filename":
+            used_sources.setdefault(("filename", None), []).append(label)
+        if key == "rating":
+            for name in ("fixed", "default"):
+                value = spec[name].strip()
+                if value and _rating_value(value) is None:
+                    errors.append(f"{label}: {name} value must be a number from 0 to 255.")
+    for (kind, index), labels in used_sources.items():
+        if len(labels) > 1:
+            source_name = f"Folder {index}" if kind == "folder" else "Filename"
+            errors.append(f"{source_name} is assigned to multiple fields: {', '.join(labels)}.")
+    return errors
+
+
+def get_metadata_config():
+    return _normalize_metadata_config(_settings.get("metadata"))
+
+
+def save_metadata_config(config):
+    global _settings
+    cfg = _normalize_metadata_config(config)
+    errors = validate_metadata_config(cfg)
+    if errors:
+        raise ValueError("\n".join(errors))
+    _settings["metadata"] = cfg
+    save_settings(_settings)
+
+
+def trim_leading_nonletters(value):
+    if not isinstance(value, str):
+        return value
+    for index, char in enumerate(value):
+        if char.isalpha():
+            return value[index:].strip()
+    return value.strip()
+
+
+def _relative_audio_path(file_path, root):
+    path = Path(file_path)
+    root = Path(root)
+    try:
+        return path.resolve().relative_to(root.resolve())
+    except ValueError:
+        try:
+            return path.relative_to(root)
+        except ValueError:
+            return None
+
+
+def evaluate_metadata(file_path, config=None, watch_root=None):
+    cfg = _normalize_metadata_config(config) if config is not None else get_metadata_config()
+    root = Path(watch_root) if watch_root is not None else watch_dir
+    rel = _relative_audio_path(file_path, root)
+    if rel is None:
+        folders = []
+        filename = Path(file_path).stem
+        rel = Path(Path(file_path).name)
+    else:
+        parts = rel.parts
+        folders = list(parts[:-1])
+        filename = Path(parts[-1]).stem if parts else ""
+    skip = cfg["skip_folders"]
+    results = {}
+    resolved = {}
+    for key, label in METADATA_FIELDS:
+        spec = cfg["fields"][key]
+        source = spec["source"]
+        entry = {
+            "source": source,
+            "index": spec["index"],
+            "source_value": None,
+            "value": None,
+            "status": "disabled",
+            "message": "",
+        }
+        if source == "disabled":
+            results[key] = entry
+            continue
+        raw = None
+        missing_reason = "source is empty"
+        if source == "folder":
+            index = spec["index"]
+            if index is None or index < 1:
+                missing_reason = "invalid folder number"
+            elif index <= skip:
+                missing_reason = f"Folder {index} is skipped"
+            elif index > len(folders):
+                missing_reason = f"Folder {index} not found"
+            else:
+                raw = folders[index - 1]
+        elif source == "filename":
+            raw = filename
+            missing_reason = "filename is empty"
+        elif source == "fixed":
+            raw = spec["fixed"]
+            missing_reason = "fixed value is empty"
+        elif source == "auto" and key == "conductor":
+            album_value = resolved.get("album")
+            if album_value:
+                raw = extract_dkm_segment(str(album_value))
+                if not raw:
+                    missing_reason = "no DKM segment in album"
+            else:
+                missing_reason = "album value unavailable"
+        else:
+            missing_reason = "unsupported source"
+
+        if isinstance(raw, str):
+            if source in ("folder", "filename") and spec["trim"]:
+                raw = trim_leading_nonletters(raw)
+            raw = raw.strip()
+        if raw:
+            entry["source_value"] = raw
+
+        value = raw if raw else None
+        if value is not None and key == "rating":
+            parsed = _rating_value(value)
+            if parsed is None:
+                missing_reason = f"invalid rating {value!r}"
+                value = None
+                entry["source_value"] = raw
+            else:
+                value = parsed
+
+        if value is not None:
+            entry["status"] = "ok"
+            entry["value"] = value
+        else:
+            default_text = spec["default"].strip()
+            default_value = None
+            if default_text:
+                if key == "rating":
+                    default_value = _rating_value(default_text)
+                    if default_value is None:
+                        missing_reason = f"invalid default rating {default_text!r}"
+                else:
+                    default_value = default_text
+            if default_value is not None:
+                entry["status"] = "fallback"
+                entry["value"] = default_value
+                entry["message"] = f"{label}: {missing_reason}; using default {default_value!r}"
+            else:
+                entry["status"] = "missing"
+                entry["value"] = None
+                entry["message"] = f"{label}: {missing_reason}; leaving unchanged"
+        results[key] = entry
+        if entry["value"] is not None:
+            resolved[key] = entry["value"]
+    return {
+        "path": rel,
+        "folders": folders,
+        "filename": filename,
+        "skip_folders": skip,
+        "embed_cover": cfg["embed_cover"],
+        "results": results,
+        "values": resolved,
+    }
+
+
 # ponytail: dev-only feature, never surfaced in UI
 ENABLE_LIGHTWEIGHT = os.environ.get("MP3BOT_DEV_LIGHTWEIGHT") == "1"
 
@@ -209,81 +475,70 @@ def create_lightweight_version(audio_path):
 
 def main():
     global file_store
+    metadata_cfg = get_metadata_config()
     for new_file_path in file_store.new_files:
         try:
-            # Extract metadata info from the file path
-            parts = new_file_path.parts
-            if len(parts) < 4:
-                logging.warning(f"Invalid path: {new_file_path}")
-                continue
-            
-            # Clean number order from artist and album
-            artist, album, album_artist = parts[-4], parts[-3],  parts[-2]
-
-            # Clean title from filename
-            title = clean_title(new_file_path)
+            evaluation = evaluate_metadata(new_file_path, metadata_cfg, watch_dir)
+            for entry in evaluation["results"].values():
+                if entry["status"] in ("fallback", "missing"):
+                    logging.warning(f'"{new_file_path.name}": {entry["message"]}')
+            values = evaluation["values"]
 
             try:
-                # Try loading existing tags with EasyID3
                 audio = EasyID3(new_file_path)
             except Exception as e:
-                # Create new ID3 tags if they don't exist
                 logging.warning(f'Failed to load EasyID3 tags for {new_file_path}, creating new tags: {e}, but it just a gimmick and dont worry. Have a nice day sir!')
                 audio = ID3()
                 audio.save(new_file_path)
                 audio = EasyID3(new_file_path)
 
-            # Update metadata
-            audio['artist'] = clean_numbers(artist)
-            audio['album'] = clean_numbers(album)
-            audio['albumartist'] = clean_numbers(album_artist)
-            audio['title'] = title
-
-            dkm_segment = extract_dkm_segment(album)
-            audio['conductor'] = f"{dkm_segment} " if dkm_segment else "DKM Masjid Zaadul Ma'aad Balikpapan"
-
-            audio['composer'] = "Studio Ibnul Qoyyim Balikpapan"
+            for key, tag in (
+                ("artist", "artist"),
+                ("album", "album"),
+                ("albumartist", "albumartist"),
+                ("title", "title"),
+                ("conductor", "conductor"),
+                ("composer", "composer"),
+            ):
+                if key in values:
+                    audio[tag] = str(values[key])
             audio.save(v2_version=3)
 
-            # Example: set POPM (Popularimeter) frame
-            # Email is a unique identifier, rating is 0–255, play count optional
-            audio_id3 = ID3(new_file_path)
-            audio_id3.add(
-                POPM(email='mp3Bot@localhost', rating=128, count=0)  # rating: 1–255 (e.g. 128 = medium rating)
-            )
-            audio_id3.save(v2_version=3)
-
-            # Save TPUB (publisher) using ID3 directly
             id3_tags = ID3(new_file_path)
-            id3_tags.add(TPUB(encoding=3, text="Thalab Ilmu Syar'i"))
-            id3_tags.save(v2_version=3)
+            id3_changed = False
+            if "publisher" in values:
+                id3_tags.delall("TPUB")
+                id3_tags.add(TPUB(encoding=3, text=str(values["publisher"])))
+                id3_changed = True
+            if "rating" in values:
+                id3_tags.delall("POPM")
+                id3_tags.add(POPM(email='mp3Bot@localhost', rating=int(values["rating"]), count=0))
+                id3_changed = True
+            if id3_changed:
+                id3_tags.save(v2_version=3)
 
-            # Log success message when metadata editing is complete
             logging.info(f'"{new_file_path.name}" successfully edited')
 
-            # Embed picture if it exists in the folder
-            image_path = find_image_in_folder(new_file_path.parent)
-            if image_path:
-                audio_id3 = ID3(new_file_path)
-                embed_picture(audio_id3, image_path)
-                audio_id3.save(v2_version=3)
-            else:
-                logging.info(f'No image found in folder for {new_file_path}')
-            
+            if evaluation["embed_cover"]:
+                image_path = find_image_in_folder(new_file_path.parent)
+                if image_path:
+                    audio_id3 = ID3(new_file_path)
+                    embed_picture(audio_id3, image_path)
+                    audio_id3.save(v2_version=3)
+                else:
+                    logging.info(f'No image found in folder for {new_file_path}')
+
             # ponytail: lightweight version is dev-only, opt in via env var
             if ENABLE_LIGHTWEIGHT:
                 create_lightweight_version(new_file_path)
 
-            # Update the history file
             with history_file.open("a", encoding="utf-8") as f:
                 f.write(f"{new_file_path}\n")
-        
+
         except Exception as e:
-            # Handle exceptions without stopping the process
             logging.error(f'Error processing file {new_file_path}: {e}')
             traceback.print_exc()
 
-    # Clear the file store after processing
     file_store.clear_files()
 
 def process_once():

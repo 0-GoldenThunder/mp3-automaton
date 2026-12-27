@@ -53,7 +53,29 @@ rm -rf build dist
   data in `~/.local/share/mp3-automaton/`, settings in
   `~/.config/mp3-automaton/settings.json` (Linux `%APPDATA%` equivalents).
 
-The watch folder and scan interval are persisted to `settings.json`.
+The watch folder, scan interval, theme, cover-art toggle, and metadata mapping
+are persisted to `settings.json`. Changing the interval on the main window
+applies to the running watcher immediately.
+
+## Metadata mapping
+
+Open **Settings → Metadata** to configure how files are tagged:
+
+- Map **Folder N**, **Filename**, or a **fixed value** to Artist, Album,
+  Album artist, Title, DKM / Conductor, Composer, Publisher, and Rating.
+- **DKM / Conductor → Auto** extracts the `DKM…` part from the resolved album,
+  falling back to the configured default.
+- **Skip first N folders** ignores leading folders; skipped folders are struck
+  through in the sample path preview.
+- **Trim** strips leading numbers/symbols until the first letter for
+  folder/filename sources.
+- Each field has a **Default** fallback. If a source is missing/empty the
+  default is used; if no default is set the existing tag stays unchanged and a
+  warning is logged. **Disabled** always leaves the existing tag untouched.
+- A color-coded sample path preview and live tag result preview update as you
+  edit. Select the sample by auto-detection, **Browse…**, or by dropping one
+  MP3 from inside the watch folder onto the Sample file field. Duplicate
+  folder/filename assignments and invalid ratings are rejected on save.
 
 ## Dev-only feature
 
