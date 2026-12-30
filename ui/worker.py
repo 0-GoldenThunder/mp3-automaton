@@ -1,4 +1,5 @@
 import logging
+import threading
 import traceback
 from pathlib import Path
 
@@ -33,6 +34,21 @@ class Worker(QObject):
             self.interval = 10
         self._running = False
         self._timer = None
+        self._cancel_event = threading.Event()
+
+    def request_stop(self):
+        # Thread-safe: the UI calls this directly so an in-flight scan/process
+        # sees cancellation before the queued stop slot can run.
+        self._cancel_event.set()
+
+    def _finish_stop(self):
+        if not self._running:
+            return
+        self._running = False
+        if self._timer is not None:
+            self._timer.stop()
+        self.status_changed.emit(False)
+        self.log_line.emit("Watcher stopped")
 
     @Slot()
     def setup(self):
@@ -55,6 +71,7 @@ class Worker(QObject):
     def start(self):
         if self._running:
             return
+        self._cancel_event.clear()
         self._running = True
         self.status_changed.emit(True)
         self.log_line.emit(f"Watcher started — watching {app.watch_dir} every {self.interval}s")
@@ -64,22 +81,23 @@ class Worker(QObject):
     def _tick(self):
         if not self._running:
             return
+        if self._cancel_event.is_set():
+            self._finish_stop()
+            return
         try:
-            app.process_once()
+            app.process_once(self._cancel_event)
         except Exception:
             self.error.emit(traceback.format_exc())
+        if self._cancel_event.is_set():
+            self._finish_stop()
+            return
         if self._running and self._timer is not None:
             self._timer.start(self.interval * 1000)
 
     @Slot()
     def stop(self):
-        if not self._running:
-            return
-        self._running = False
-        if self._timer is not None:
-            self._timer.stop()
-        self.status_changed.emit(False)
-        self.log_line.emit("Watcher stopped")
+        self._cancel_event.set()
+        self._finish_stop()
 
     @Slot(str)
     def set_watch_dir(self, path):
@@ -88,6 +106,7 @@ class Worker(QObject):
 
     @Slot()
     def shutdown(self):
+        self._cancel_event.set()
         self._running = False
         if self._timer is not None:
             self._timer.stop()

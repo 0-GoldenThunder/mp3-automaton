@@ -71,7 +71,28 @@ def save_settings(settings):
 _settings = load_settings()
 
 
+def get_sample_file():
+    raw = _settings.get("sample_file")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return Path(raw).expanduser()
+
+
+def save_sample_file(path):
+    global _settings
+    if path is None or not str(path).strip():
+        _settings.pop("sample_file", None)
+    else:
+        _settings["sample_file"] = str(Path(path))
+    save_settings(_settings)
+
+
 ####################### Metadata mapping ######################################
+
+COVER_EXTENSIONS = (".png", ".jpg", ".jpeg")
+LOCAL_COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg")
+TRIM_STOP_CHARS = set("'\"()[]{}‘’“”")
+RATING_BY_STARS = (0, 1, 64, 128, 196, 255)
 
 METADATA_FIELDS = (
     ("artist", "Artist"),
@@ -89,8 +110,9 @@ METADATA_SOURCES = ("disabled", "folder", "filename", "fixed", "auto")
 
 def default_metadata_config():
     return {
-        "skip_folders": 0,
         "embed_cover": True,
+        "local_cover": True,
+        "global_cover": "",
         "fields": {
             "artist": {"source": "folder", "index": 1, "fixed": "", "default": "", "trim": True},
             "album": {"source": "folder", "index": 2, "fixed": "", "default": "", "trim": True},
@@ -120,11 +142,10 @@ def _normalize_metadata_config(raw):
     cfg = default_metadata_config()
     if not isinstance(raw, dict):
         return cfg
-    try:
-        cfg["skip_folders"] = max(0, int(raw.get("skip_folders", 0)))
-    except (TypeError, ValueError):
-        pass
     cfg["embed_cover"] = bool(raw.get("embed_cover", cfg["embed_cover"]))
+    cfg["local_cover"] = bool(raw.get("local_cover", cfg["local_cover"]))
+    global_cover = raw.get("global_cover", cfg["global_cover"])
+    cfg["global_cover"] = "" if global_cover is None else str(global_cover).strip()
     raw_fields = raw.get("fields")
     if not isinstance(raw_fields, dict):
         return cfg
@@ -162,6 +183,26 @@ def _rating_value(value):
     return number if 0 <= number <= 255 else None
 
 
+def stars_to_rating(stars):
+    try:
+        stars = int(stars)
+    except (TypeError, ValueError):
+        stars = 0
+    return RATING_BY_STARS[max(0, min(5, stars))]
+
+
+def rating_to_stars(value):
+    number = _rating_value(value)
+    if number is None:
+        return 0
+    return min(range(len(RATING_BY_STARS)), key=lambda stars: abs(RATING_BY_STARS[stars] - number))
+
+
+def rating_stars_text(value):
+    stars = rating_to_stars(value)
+    return "★" * stars + "☆" * (5 - stars)
+
+
 def validate_metadata_config(raw):
     cfg = _normalize_metadata_config(raw)
     errors = []
@@ -173,8 +214,6 @@ def validate_metadata_config(raw):
             index = spec["index"]
             if index is None or index < 1:
                 errors.append(f"{label}: folder number must be 1 or more.")
-            elif index <= cfg["skip_folders"]:
-                errors.append(f"{label}: Folder {index} is skipped.")
             if index:
                 used_sources.setdefault(("folder", index), []).append(label)
         elif source == "filename":
@@ -188,6 +227,12 @@ def validate_metadata_config(raw):
         if len(labels) > 1:
             source_name = f"Folder {index}" if kind == "folder" else "Filename"
             errors.append(f"{source_name} is assigned to multiple fields: {', '.join(labels)}.")
+    if cfg["global_cover"]:
+        cover_path = Path(cfg["global_cover"]).expanduser()
+        if cover_path.suffix.lower() not in COVER_EXTENSIONS:
+            errors.append("Cover art: global cover file must be a .png, .jpg, or .jpeg file.")
+        elif not cover_path.is_file():
+            errors.append("Cover art: global cover file does not exist.")
     return errors
 
 
@@ -209,7 +254,7 @@ def trim_leading_nonletters(value):
     if not isinstance(value, str):
         return value
     for index, char in enumerate(value):
-        if char.isalpha():
+        if char in TRIM_STOP_CHARS or char.isalpha():
             return value[index:].strip()
     return value.strip()
 
@@ -238,7 +283,6 @@ def evaluate_metadata(file_path, config=None, watch_root=None):
         parts = rel.parts
         folders = list(parts[:-1])
         filename = Path(parts[-1]).stem if parts else ""
-    skip = cfg["skip_folders"]
     results = {}
     resolved = {}
     for key, label in METADATA_FIELDS:
@@ -261,8 +305,6 @@ def evaluate_metadata(file_path, config=None, watch_root=None):
             index = spec["index"]
             if index is None or index < 1:
                 missing_reason = "invalid folder number"
-            elif index <= skip:
-                missing_reason = f"Folder {index} is skipped"
             elif index > len(folders):
                 missing_reason = f"Folder {index} not found"
             else:
@@ -329,8 +371,9 @@ def evaluate_metadata(file_path, config=None, watch_root=None):
         "path": rel,
         "folders": folders,
         "filename": filename,
-        "skip_folders": skip,
         "embed_cover": cfg["embed_cover"],
+        "local_cover": cfg["local_cover"],
+        "global_cover": cfg["global_cover"],
         "results": results,
         "values": resolved,
     }
@@ -364,7 +407,102 @@ share_dir.mkdir(exist_ok=True)  # jangan dirubah
 
 # Read existing history
 with history_file.open("r", encoding="utf-8") as f:
-    history = set(line.strip() for line in f)
+    history = {line.strip() for line in f if line.strip()}
+
+
+def export_history(destination):
+    destination = Path(destination).expanduser()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    entries = sorted(history)
+    destination.write_text(
+        "\n".join(entries) + ("\n" if entries else ""),
+        encoding="utf-8",
+    )
+    return len(entries)
+
+
+def _remap_history_path(raw_path, old_root, new_root):
+    if old_root is None or new_root is None:
+        return raw_path
+    try:
+        relative = Path(raw_path).relative_to(Path(old_root).expanduser())
+    except ValueError:
+        return raw_path
+    return str(Path(new_root).expanduser() / relative)
+
+
+def plan_history_import(source, old_root=None, new_root=None, existing=None):
+    old_text = str(old_root).strip() if old_root is not None else ""
+    new_text = str(new_root).strip() if new_root is not None else ""
+    if bool(old_text) != bool(new_text):
+        raise ValueError("Provide both old and new folder roots for remapping.")
+    old_path = Path(old_text).expanduser() if old_text else None
+    new_path = Path(new_text).expanduser() if new_text else None
+    source_path = Path(source).expanduser()
+    lines = [
+        line.strip()
+        for line in source_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    seen = set(history if existing is None else existing)
+    additions = []
+    duplicates = 0
+    remapped = 0
+    for raw_path in lines:
+        mapped = _remap_history_path(raw_path, old_path, new_path)
+        if mapped in seen:
+            duplicates += 1
+            continue
+        seen.add(mapped)
+        additions.append(mapped)
+        if mapped != raw_path:
+            remapped += 1
+    return {
+        "source": str(source_path),
+        "old_root": str(old_path) if old_path is not None else None,
+        "new_root": str(new_path) if new_path is not None else None,
+        "entries": additions,
+        "total": len(lines),
+        "new": len(additions),
+        "duplicates": duplicates,
+        "remapped": remapped,
+    }
+
+
+def _append_history_paths(paths):
+    if not paths:
+        return
+    history_file.parent.mkdir(parents=True, exist_ok=True)
+    prefix = ""
+    if history_file.exists() and history_file.stat().st_size > 0:
+        with history_file.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) not in (b"\n", b"\r"):
+                prefix = "\n"
+    with history_file.open("a", encoding="utf-8") as f:
+        f.write(prefix + "".join(f"{path}\n" for path in paths))
+
+
+def apply_history_import(plan):
+    entries = list(plan.get("entries", []))
+    additions = [path for path in entries if path not in history]
+    _append_history_paths(additions)
+    history.update(additions)
+    return {
+        "added": len(additions),
+        "new": len(additions),
+        "duplicates": plan.get("duplicates", 0) + len(entries) - len(additions),
+        "remapped": plan.get("remapped", 0),
+        "total": plan.get("total", len(entries)),
+    }
+
+
+def import_history(source, old_root=None, new_root=None):
+    plan = plan_history_import(source, old_root, new_root)
+    result = apply_history_import(plan)
+    result["source"] = plan["source"]
+    return result
+
 
 class FileStore:
     def __init__(self):
@@ -415,7 +553,7 @@ def extract_conductor_from_album(album_str):
 
 def embed_picture(audio_id3, image_path):
     try:
-        mime_type = 'image/jpeg' if image_path.suffix.lower() == '.jpg' else 'image/png'
+        mime_type = 'image/png' if image_path.suffix.lower() == '.png' else 'image/jpeg'
         with open(image_path, 'rb') as img:
             audio_id3['APIC'] = APIC(
                 encoding=3,  # 3 is for UTF-8
@@ -429,20 +567,56 @@ def embed_picture(audio_id3, image_path):
         logging.error(f'Error embedding picture {image_path}: {e}')
         traceback.print_exc()
 
+
 def find_image_in_folder(folder_path):
-    # Find an image (jpg or png) in the folder
-    for image_extension in ['.jpg', '.png']:
-        for image_path in folder_path.glob(f'cover{image_extension}'):
+    folder = Path(folder_path)
+    if not folder.is_dir():
+        return None
+    try:
+        files = {entry.name.lower(): entry for entry in folder.iterdir() if entry.is_file()}
+    except OSError:
+        return None
+    for name in LOCAL_COVER_NAMES:
+        image_path = files.get(name)
+        if image_path is not None:
             logging.info(f'Found image: {image_path}')
             return image_path
     return None
 
-def process_files():
+
+def _is_valid_cover_file(path):
+    return path.is_file() and path.suffix.lower() in COVER_EXTENSIONS
+
+
+def resolve_cover_image(folder_path, config=None):
+    cfg = _normalize_metadata_config(config) if config is not None else get_metadata_config()
+    if not cfg["embed_cover"]:
+        return None
+    if cfg["local_cover"]:
+        local_image = find_image_in_folder(folder_path)
+        if local_image is not None:
+            return local_image
+    if cfg["global_cover"]:
+        global_path = Path(cfg["global_cover"]).expanduser()
+        if _is_valid_cover_file(global_path):
+            logging.info(f'Using global cover: {global_path}')
+            return global_path
+        logging.warning(f'Global cover file not found or unsupported: {global_path}')
+    return None
+
+
+def _is_cancelled(cancel_event):
+    return cancel_event is not None and cancel_event.is_set()
+
+
+def process_files(cancel_event=None):
     global file_store
     for new_file_path in watch_dir.rglob("*.mp3"):
-        if str(new_file_path) not in history:
+        if _is_cancelled(cancel_event):
+            break
+        path_text = str(new_file_path)
+        if path_text not in history and new_file_path not in file_store.new_files:
             file_store.add_file(new_file_path)
-            history.add(str(new_file_path))
 
 def create_lightweight_version(audio_path):
     try:
@@ -473,10 +647,12 @@ def create_lightweight_version(audio_path):
         logging.error(f'Error creating lightweight version for {audio_path}: {e}')
         traceback.print_exc()
 
-def main():
+def main(cancel_event=None):
     global file_store
     metadata_cfg = get_metadata_config()
-    for new_file_path in file_store.new_files:
+    for new_file_path in list(file_store.new_files):
+        if _is_cancelled(cancel_event):
+            break
         try:
             evaluation = evaluate_metadata(new_file_path, metadata_cfg, watch_dir)
             for entry in evaluation["results"].values():
@@ -520,13 +696,13 @@ def main():
             logging.info(f'"{new_file_path.name}" successfully edited')
 
             if evaluation["embed_cover"]:
-                image_path = find_image_in_folder(new_file_path.parent)
+                image_path = resolve_cover_image(new_file_path.parent, metadata_cfg)
                 if image_path:
                     audio_id3 = ID3(new_file_path)
                     embed_picture(audio_id3, image_path)
                     audio_id3.save(v2_version=3)
                 else:
-                    logging.info(f'No image found in folder for {new_file_path}')
+                    logging.info(f'No cover image found for {new_file_path}; leaving cover unchanged')
 
             # ponytail: lightweight version is dev-only, opt in via env var
             if ENABLE_LIGHTWEIGHT:
@@ -534,6 +710,7 @@ def main():
 
             with history_file.open("a", encoding="utf-8") as f:
                 f.write(f"{new_file_path}\n")
+            history.add(str(new_file_path))
 
         except Exception as e:
             logging.error(f'Error processing file {new_file_path}: {e}')
@@ -541,10 +718,16 @@ def main():
 
     file_store.clear_files()
 
-def process_once():
-    process_files()
-    if file_store.has_new_files():
-        main()
+
+def process_once(cancel_event=None):
+    if _is_cancelled(cancel_event):
+        file_store.clear_files()
+        return
+    process_files(cancel_event)
+    if file_store.has_new_files() and not _is_cancelled(cancel_event):
+        main(cancel_event)
+    else:
+        file_store.clear_files()
 
 def run_forever(interval=None):
     if interval is None:

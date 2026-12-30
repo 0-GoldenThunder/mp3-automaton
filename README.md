@@ -53,9 +53,36 @@ rm -rf build dist
   data in `~/.local/share/mp3-automaton/`, settings in
   `~/.config/mp3-automaton/settings.json` (Linux `%APPDATA%` equivalents).
 
-The watch folder, scan interval, theme, cover-art toggle, and metadata mapping
-are persisted to `settings.json`. Changing the interval on the main window
-applies to the running watcher immediately.
+The watch folder, scan interval, theme, cover-art options, explicit sample
+file, and metadata mapping are persisted to `settings.json`. Changing the
+interval on the main window applies to the running watcher immediately.
+
+Stopping is cooperative: the current file finishes writing before the watcher
+stops, so tags are not interrupted mid-write. Closing while running waits in a
+**STOPPING…** state instead of forcing shutdown.
+
+## Cover art
+
+Open **Settings → General**:
+
+- **Embed cover art** enables or disables cover embedding.
+- **Use local cover.png / JPG if present** checks the MP3 folder for
+  `cover.png`, `cover.jpg`, or `cover.jpeg` first. This toggle is on by default.
+- **Global cover file** picks an optional fallback image (`.png`, `.jpg`,
+  `.jpeg`) used when no local cover overrides it. If neither local nor global
+  cover exists, the existing cover is left unchanged.
+
+## History import/export
+
+The **History** row in **Settings → General** shows the processed-file count and
+provides **Import…** and **Export…** using the same one-path-per-line text
+format as `history.txt`.
+
+- **Export** writes the current history immediately.
+- **Import** can merge entries with existing history and optionally remap
+  paths from an old watch-folder root to a new one for moved disks. Duplicates
+  are skipped. The import is staged and only applied when **Save** is clicked;
+  **Cancel** discards it.
 
 ## Metadata mapping
 
@@ -65,17 +92,23 @@ Open **Settings → Metadata** to configure how files are tagged:
   Album artist, Title, DKM / Conductor, Composer, Publisher, and Rating.
 - **DKM / Conductor → Auto** extracts the `DKM…` part from the resolved album,
   falling back to the configured default.
-- **Skip first N folders** ignores leading folders; skipped folders are struck
-  through in the sample path preview.
 - **Trim** strips leading numbers/symbols until the first letter for
-  folder/filename sources.
+  folder/filename sources, but stops at and preserves quotes, parentheses,
+  square brackets, and curly braces.
+- **Rating** uses a 5-star picker for Fixed and Default values. Stars map to
+  POPM values `0→0, 1→1, 2→64, 3→128, 4→196, 5→255`, and the live preview shows
+  both stars and the numeric value. Numeric folder/filename rating values
+  remain supported as well.
 - Each field has a **Default** fallback. If a source is missing/empty the
   default is used; if no default is set the existing tag stays unchanged and a
   warning is logged. **Disabled** always leaves the existing tag untouched.
 - A color-coded sample path preview and live tag result preview update as you
   edit. Select the sample by auto-detection, **Browse…**, or by dropping one
-  MP3 from inside the watch folder onto the Sample file field. Duplicate
-  folder/filename assignments and invalid ratings are rejected on save.
+  MP3 from inside the watch folder onto the Sample file field. An explicitly
+  chosen sample is persisted only when Settings is saved; **Refresh** returns
+  to the automatic first-MP3 selection. Cancel discards changes. Duplicate
+  folder/filename assignments and invalid cover/rating values are rejected on
+  save.
 
 ## Dev-only feature
 

@@ -3,8 +3,8 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QMetaObject, QSettings, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIntValidator, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtCore import QRect, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton,
@@ -110,6 +110,11 @@ QLabel#badgeOff {{
     border: 1px solid {_rgba(t['red'], 0.40)}; border-radius: 11px;
     padding: 3px 12px; font-weight: 600; font-size: 11px;
 }}
+QLabel#badgeStopping {{
+    color: {t['amber']}; background: {_rgba(t['amber'], 0.14)};
+    border: 1px solid {_rgba(t['amber'], 0.40)}; border-radius: 11px;
+    padding: 3px 12px; font-weight: 600; font-size: 11px;
+}}
 
 QPushButton {{
     background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 7px;
@@ -193,9 +198,10 @@ QToolTip {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t
 """
 
 
-def _badge(text, running):
+def _badge(text, state="off"):
     label = QLabel(text)
-    label.setObjectName("badgeOn" if running else "badgeOff")
+    name = {"on": "badgeOn", "stopping": "badgeStopping"}.get(state, "badgeOff")
+    label.setObjectName(name)
     label.setAlignment(Qt.AlignCenter)
     label.setFixedHeight(24)
     return label
@@ -354,6 +360,129 @@ class TrimCheckBox(QCheckBox):
         painter.end()
 
 
+class StarRatingWidget(QWidget):
+    valueChanged = Signal(int)
+
+    def __init__(self, value=0, theme=None, parent=None):
+        super().__init__(parent)
+        self._value = max(0, min(5, int(value or 0)))
+        self._theme = theme or {}
+        self._hover = None
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(122, 30)
+        self.setAccessibleName("Rating")
+        self.setAccessibleDescription("Use 0-5 or Left/Right to change; Delete clears to 0.")
+        self._update_tooltip()
+
+    def set_theme(self, theme):
+        self._theme = theme
+        self.update()
+
+    def value(self):
+        return self._value
+
+    def setValue(self, value):
+        value = max(0, min(5, int(value or 0)))
+        if value == self._value:
+            self._update_tooltip()
+            return
+        self._value = value
+        self._update_tooltip()
+        self.update()
+        self.valueChanged.emit(self._value)
+
+    def _update_tooltip(self):
+        rating = app.stars_to_rating(self._value)
+        self.setToolTip(
+            f"{app.rating_stars_text(rating)}  {rating}\n"
+            "Click a star to set it; click the same star again to clear (0)."
+        )
+
+    def sizeHint(self):
+        return QSize(122, 30)
+
+    @staticmethod
+    def _star_at(x):
+        star_width = 22
+        x0 = (122 - star_width * 5) // 2
+        if x < x0 or x >= x0 + star_width * 5:
+            return None
+        return min(5, int((x - x0) // star_width) + 1)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            star = self._star_at(event.position().x())
+            if star is not None:
+                self.setValue(0 if star == self._value else star)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isEnabled():
+            star = self._star_at(event.position().x())
+            if star != self._hover:
+                self._hover = star
+                self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = None
+        self.update()
+        super().leaveEvent(event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key.Key_0, Qt.Key.Key_1, Qt.Key.Key_2, Qt.Key.Key_3, Qt.Key.Key_4, Qt.Key.Key_5):
+            self.setValue(int(key) - int(Qt.Key.Key_0))
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Right, Qt.Key.Key_Up):
+            self.setValue(self._value + 1)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Down):
+            self.setValue(self._value - 1)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.setValue(0)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        t = self._theme
+        enabled = self.isEnabled()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if enabled and self.hasFocus():
+            ring = QColor(t.get("accent", "#4c8dff"))
+            ring.setAlpha(110)
+            painter.setPen(QPen(ring, 1.5))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(1, 1, self.width() - 2, self.height() - 2, 6, 6)
+        font = painter.font()
+        font.setPixelSize(21)
+        painter.setFont(font)
+        shown = self._hover if enabled and self._hover is not None else self._value
+        star_width = 22
+        x0 = (self.width() - star_width * 5) // 2
+        for index in range(5):
+            rect = QRect(x0 + index * star_width, 0, star_width, self.height())
+            if not enabled:
+                color = t.get("muted", "#7d8591") if index < shown else t.get("border", "#2c313a")
+            elif index < shown:
+                color = t.get("accent", "#4c8dff") if self._hover is not None else t.get("amber", "#f5b942")
+            else:
+                color = t.get("border", "#2c313a")
+            painter.setPen(QColor(color))
+            painter.drawText(rect, Qt.AlignCenter, "★" if index < shown else "☆")
+        painter.end()
+
+
 class NumberStepper(QWidget):
     valueChanged = Signal(int)
 
@@ -479,6 +608,131 @@ class PathEdit(QWidget):
         return Path(text).expanduser() if text else None
 
 
+class CoverPathEdit(QWidget):
+    def __init__(self, path="", parent=None):
+        super().__init__(parent)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        self.edit = QLineEdit(str(path or ""))
+        self.edit.setReadOnly(True)
+        self.edit.setMinimumWidth(240)
+        self.edit.setPlaceholderText("Optional default cover file")
+        self.edit.textChanged.connect(self._validate)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        clear = QPushButton("Clear")
+        clear.clicked.connect(self.edit.clear)
+        h.addWidget(self.edit, 1)
+        h.addWidget(browse)
+        h.addWidget(clear)
+        self._validate()
+
+    def _browse(self):
+        start = self.edit.text().strip() or str(Path.home())
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, "Choose global cover image", start,
+            "Cover images (*.png *.jpg *.jpeg)",
+        )
+        if chosen:
+            self.edit.setText(chosen)
+
+    def _validate(self):
+        text = self.edit.text().strip()
+        bad = False
+        if text:
+            path = Path(text).expanduser()
+            bad = path.suffix.lower() not in app.COVER_EXTENSIONS or not path.is_file()
+        self.edit.setProperty("invalid", bad)
+        self.edit.style().unpolish(self.edit)
+        self.edit.style().polish(self.edit)
+
+    def text(self):
+        return self.edit.text().strip()
+
+    def setText(self, text):
+        self.edit.setText(str(text or ""))
+
+
+class HistoryImportDialog(QDialog):
+    def __init__(self, parent, source):
+        super().__init__(parent)
+        self.source = Path(source)
+        self.plan = None
+        self.setWindowTitle("Import history")
+        self.setMinimumWidth(560)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        title = QLabel("Import processed-file history")
+        title.setObjectName("title")
+        layout.addWidget(title)
+        source_label = QLabel(str(self.source))
+        source_label.setObjectName("path")
+        source_label.setWordWrap(True)
+        source_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(source_label)
+        note = QLabel(
+            "Old and new folder roots are optional. Set both to remap paths from a "
+            "moved disk/folder; leave both blank to import exact paths."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        form = QFormLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
+        self.old_root = PathEdit("", must_exist=False)
+        self.old_root.edit.setPlaceholderText("Old watch folder root (optional)")
+        self.new_root = PathEdit("", must_exist=False)
+        self.new_root.edit.setPlaceholderText("New watch folder root (optional)")
+        form.addRow("Old folder root", self.old_root)
+        form.addRow("New folder root", self.new_root)
+        layout.addLayout(form)
+
+        self.preview = QLabel("")
+        self.preview.setObjectName("muted")
+        self.preview.setWordWrap(True)
+        layout.addWidget(self.preview)
+
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.ok_button = self.buttons.button(QDialogButtonBox.Ok)
+        self.ok_button.setText("Stage import")
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        self.old_root.edit.textChanged.connect(self._refresh_plan)
+        self.new_root.edit.textChanged.connect(self._refresh_plan)
+        self._refresh_plan()
+
+    def _refresh_plan(self):
+        old_path = self.old_root.path()
+        new_path = self.new_root.path()
+        if (old_path is None) != (new_path is None):
+            self.plan = None
+            self.preview.setText("Set both folder roots to remap, or leave both blank.")
+            self.ok_button.setEnabled(False)
+            return
+        try:
+            plan = app.plan_history_import(self.source, old_path, new_path)
+        except Exception as e:
+            self.plan = None
+            self.preview.setText(f"Could not read history file: {e}")
+            self.ok_button.setEnabled(False)
+            return
+        self.plan = plan
+        parts = [f"{plan['new']} new", f"{plan['duplicates']} duplicate(s)"]
+        if plan["remapped"]:
+            parts.append(f"{plan['remapped']} remapped")
+        self.preview.setText(
+            " · ".join(parts) + " — staged until Settings is saved."
+        )
+        self.ok_button.setEnabled(plan["new"] > 0)
+
+
 # --------------------------------------------------------------------------
 # Settings dialog
 # --------------------------------------------------------------------------
@@ -490,6 +744,8 @@ class SettingsDialog(QDialog):
         self._metadata = app._normalize_metadata_config(copy.deepcopy(metadata))
         self._field_rows = {}
         self._sample_path = None
+        self._sample_explicit = False
+        self._pending_history_import = None
         self._loading = True
         self._colors = field_colors(main.t)
         self.setWindowTitle("Settings")
@@ -547,8 +803,7 @@ class SettingsDialog(QDialog):
         self.watch_edit.edit.textChanged.connect(self._on_watch_text_changed)
 
         self._load_config_to_widgets()
-        self._sample_path = self._find_first_mp3(self._watch_root())
-        self._update_sample_edit()
+        self._load_initial_sample()
         self._loading = False
         self._rebuild_source_options()
         self._refresh_preview()
@@ -571,13 +826,50 @@ class SettingsDialog(QDialog):
         self.theme_combo.addItems(THEMES.keys())
         self.theme_combo.setCurrentText(theme)
         self.theme_combo.activated.connect(self._on_theme_activated)
-        self.embed_cb = QCheckBox("Embed cover art from cover.jpg / cover.png")
+        self.embed_cb = QCheckBox("Embed cover art")
         self.embed_cb.setChecked(self._metadata["embed_cover"])
+        self.local_cover_cb = QCheckBox("Use local cover.png / JPG if present (overrides global)")
+        self.local_cover_cb.setChecked(self._metadata["local_cover"])
+        self.local_cover_cb.setToolTip(
+            "Look for cover.png, cover.jpg, or cover.jpeg beside the MP3 first. "
+            "If none is found, use the global cover file."
+        )
+        self.global_cover_edit = CoverPathEdit(self._metadata["global_cover"])
+        self.global_cover_edit.setToolTip("Optional cover used when no local cover overrides it")
+        self.embed_cb.toggled.connect(self._on_cover_changed)
+        self.local_cover_cb.toggled.connect(self._on_cover_changed)
+        self.global_cover_edit.edit.textChanged.connect(self._on_cover_changed)
+
+        history_widget = QWidget()
+        history_layout = QVBoxLayout(history_widget)
+        history_layout.setContentsMargins(0, 0, 0, 0)
+        history_layout.setSpacing(4)
+        history_row = QHBoxLayout()
+        history_row.setSpacing(6)
+        self.history_label = QLabel("")
+        self.history_label.setObjectName("muted")
+        history_row.addWidget(self.history_label)
+        history_row.addStretch()
+        import_btn = QPushButton("Import…")
+        import_btn.clicked.connect(self._import_history)
+        export_btn = QPushButton("Export…")
+        export_btn.clicked.connect(self._export_history)
+        history_row.addWidget(import_btn)
+        history_row.addWidget(export_btn)
+        history_layout.addLayout(history_row)
+        self.history_status = QLabel("")
+        self.history_status.setObjectName("muted")
+        self.history_status.setWordWrap(True)
+        history_layout.addWidget(self.history_status)
+        self._update_history_status()
 
         form.addRow(self._lbl("Watch folder"), self.watch_edit)
         form.addRow(self._lbl("Scan every"), self.interval_stepper)
         form.addRow(self._lbl("Theme"), self.theme_combo)
         form.addRow(self._lbl("Cover art"), self.embed_cb)
+        form.addRow(self._lbl("Local cover"), self.local_cover_cb)
+        form.addRow(self._lbl("Global cover file"), self.global_cover_edit)
+        form.addRow(self._lbl("History"), history_widget)
         layout.addLayout(form)
         note = QLabel("Path and metadata mapping are on the Metadata tab.")
         note.setObjectName("muted")
@@ -609,21 +901,10 @@ class SettingsDialog(QDialog):
         browse.clicked.connect(self._choose_sample)
         sample_row.addWidget(browse)
         refresh = QPushButton("Refresh")
-        refresh.setToolTip("Pick the first MP3 in the watch folder")
-        refresh.clicked.connect(self._refresh_sample)
+        refresh.setToolTip("Pick the first MP3 in the watch folder and clear the saved sample")
+        refresh.clicked.connect(self._on_refresh_sample)
         sample_row.addWidget(refresh)
         layout.addLayout(sample_row)
-
-        skip_row = QHBoxLayout()
-        skip_row.addWidget(self._lbl("Skip first"))
-        self.skip_stepper = NumberStepper(0, 0, 100, "folders")
-        self.skip_stepper.valueChanged.connect(self._on_skip_changed)
-        skip_row.addWidget(self.skip_stepper)
-        skip_hint = QLabel("Skipped folders stay visible below, struck through.")
-        skip_hint.setObjectName("muted")
-        skip_row.addWidget(skip_hint)
-        skip_row.addStretch()
-        layout.addLayout(skip_row)
 
         path_card = QFrame()
         path_card.setObjectName("previewCard")
@@ -654,19 +935,25 @@ class SettingsDialog(QDialog):
             field_label = QLabel(label)
             combo = ThemedComboBox()
             combo.setMinimumWidth(220)
-            fixed_edit = QLineEdit()
-            fixed_edit.setMinimumWidth(130)
-            fixed_edit.setPlaceholderText("Fixed text")
-            default_edit = QLineEdit()
-            default_edit.setMinimumWidth(130)
-            default_edit.setPlaceholderText("Fallback (optional)")
             if key == "rating":
-                fixed_edit.setValidator(QIntValidator(0, 255, fixed_edit))
-                default_edit.setValidator(QIntValidator(0, 255, default_edit))
+                spec = self._metadata["fields"][key]
+                fixed_edit = StarRatingWidget(app.rating_to_stars(spec["fixed"]), self.main.t)
+                default_edit = StarRatingWidget(app.rating_to_stars(spec["default"]), self.main.t)
+            else:
+                fixed_edit = QLineEdit()
+                fixed_edit.setMinimumWidth(130)
+                fixed_edit.setPlaceholderText("Fixed text")
+                default_edit = QLineEdit()
+                default_edit.setMinimumWidth(130)
+                default_edit.setPlaceholderText("Fallback (optional)")
             trim_cb = TrimCheckBox(label, self.main.t)
             combo.currentIndexChanged.connect(lambda _i, k=key: self._on_row_changed(k))
-            fixed_edit.textChanged.connect(lambda _t, k=key: self._on_row_changed(k))
-            default_edit.textChanged.connect(lambda _t, k=key: self._on_row_changed(k))
+            if key == "rating":
+                fixed_edit.valueChanged.connect(lambda _v, k=key: self._on_row_changed(k))
+                default_edit.valueChanged.connect(lambda _v, k=key: self._on_row_changed(k))
+            else:
+                fixed_edit.textChanged.connect(lambda _t, k=key: self._on_row_changed(k))
+                default_edit.textChanged.connect(lambda _t, k=key: self._on_row_changed(k))
             trim_cb.stateChanged.connect(lambda _s, k=key: self._on_row_changed(k))
             grid.addWidget(dot, row_index, 0)
             grid.addWidget(field_label, row_index, 1)
@@ -725,9 +1012,9 @@ class SettingsDialog(QDialog):
         except OSError:
             return None
 
-    def _sample_is_valid(self, sample=None):
-        sample = sample or self._sample_path
-        root = self._watch_root()
+    def _sample_is_valid(self, sample=None, root=None):
+        sample = self._sample_path if sample is None else sample
+        root = self._watch_root() if root is None else root
         if sample is None or root is None or not sample.is_file():
             return False
         try:
@@ -735,6 +1022,17 @@ class SettingsDialog(QDialog):
             return True
         except ValueError:
             return False
+
+    def _load_initial_sample(self):
+        root = self._watch_root()
+        saved = app.get_sample_file()
+        if saved is not None and self._sample_is_valid(saved, root):
+            self._sample_path = saved
+            self._sample_explicit = True
+        else:
+            self._sample_path = self._find_first_mp3(root)
+            self._sample_explicit = False
+        self._update_sample_edit()
 
     def _sample_parts(self):
         root = self._watch_root()
@@ -760,10 +1058,19 @@ class SettingsDialog(QDialog):
     def _refresh_sample(self):
         if not self._sample_is_valid():
             self._sample_path = self._find_first_mp3(self._watch_root())
+            self._sample_explicit = False
         self._update_sample_edit()
         if not self._loading:
             self._rebuild_source_options()
             self._refresh_preview()
+
+    def _on_refresh_sample(self):
+        self._watch_timer.stop()
+        self._sample_path = self._find_first_mp3(self._watch_root())
+        self._sample_explicit = False
+        self._update_sample_edit()
+        self._rebuild_source_options()
+        self._refresh_preview()
 
     def _choose_sample(self):
         start = str(self._watch_root() or Path.home())
@@ -786,6 +1093,7 @@ class SettingsDialog(QDialog):
             self._set_hint("Sample file must be inside the watch folder.", error=True)
             return False
         self._sample_path = candidate
+        self._sample_explicit = True
         self._update_sample_edit()
         self._rebuild_source_options()
         self._refresh_preview()
@@ -793,12 +1101,18 @@ class SettingsDialog(QDialog):
 
     def _load_config_to_widgets(self):
         self.embed_cb.setChecked(self._metadata["embed_cover"])
-        self.skip_stepper.setValue(self._metadata["skip_folders"])
+        self.local_cover_cb.setChecked(self._metadata["local_cover"])
+        self.global_cover_edit.setText(self._metadata["global_cover"])
+        self._update_cover_enabled()
         for key, _label in app.METADATA_FIELDS:
             spec = self._metadata["fields"][key]
             row = self._field_rows[key]
-            row["fixed"].setText(spec["fixed"])
-            row["default"].setText(spec["default"])
+            if key == "rating":
+                row["fixed"].setValue(app.rating_to_stars(spec["fixed"]))
+                row["default"].setValue(app.rating_to_stars(spec["default"]))
+            else:
+                row["fixed"].setText(spec["fixed"])
+                row["default"].setText(spec["default"])
             row["trim"].setChecked(spec["trim"])
             self._update_row_enabled(key)
 
@@ -812,7 +1126,6 @@ class SettingsDialog(QDialog):
         was_loading = self._loading
         self._loading = True
         folders, _filename = self._sample_parts()
-        skip = self.skip_stepper.value()
         current_max = 0
         for key, _label in app.METADATA_FIELDS:
             combo = self._field_rows[key]["combo"]
@@ -836,8 +1149,6 @@ class SettingsDialog(QDialog):
                     label += f' — "{folders[index - 1]}"'
                 else:
                     label += " (missing in sample)"
-                if index <= skip:
-                    label += " (skipped)"
                 options.append((label, f"folder:{index}"))
             options.extend((("Filename", "filename"), ("Fixed value", "fixed")))
             combo.clear()
@@ -868,16 +1179,23 @@ class SettingsDialog(QDialog):
             else:
                 source = data
                 index = None
+            if key == "rating":
+                fixed_value = str(app.stars_to_rating(row["fixed"].value()))
+                default_value = str(app.stars_to_rating(row["default"].value()))
+            else:
+                fixed_value = row["fixed"].text().strip()
+                default_value = row["default"].text().strip()
             fields[key] = {
                 "source": source,
                 "index": index,
-                "fixed": row["fixed"].text().strip(),
-                "default": row["default"].text().strip(),
+                "fixed": fixed_value,
+                "default": default_value,
                 "trim": row["trim"].isChecked(),
             }
         return app._normalize_metadata_config({
-            "skip_folders": self.skip_stepper.value(),
             "embed_cover": self.embed_cb.isChecked(),
+            "local_cover": self.local_cover_cb.isChecked(),
+            "global_cover": self.global_cover_edit.text(),
             "fields": fields,
         })
 
@@ -887,11 +1205,59 @@ class SettingsDialog(QDialog):
         self._update_row_enabled(key)
         self._refresh_preview()
 
-    def _on_skip_changed(self, _value):
+    def _update_cover_enabled(self):
+        embed = self.embed_cb.isChecked()
+        self.local_cover_cb.setEnabled(embed)
+        self.global_cover_edit.setEnabled(embed)
+
+    def _on_cover_changed(self, *_):
         if self._loading:
             return
-        self._rebuild_source_options()
+        self._update_cover_enabled()
         self._refresh_preview()
+
+    def _update_history_status(self):
+        if not hasattr(self, "history_label"):
+            return
+        text = f"{len(app.history)} processed file(s)"
+        status = ""
+        if self._pending_history_import:
+            plan = self._pending_history_import
+            text += f" · staged import +{plan['new']} (Save to apply)"
+            parts = [f"{plan['new']} new", f"{plan['duplicates']} duplicate(s)"]
+            if plan["remapped"]:
+                parts.append(f"{plan['remapped']} remapped")
+            status = "Staged import: " + " · ".join(parts) + "."
+        self.history_label.setText(text)
+        self.history_status.setText(status)
+
+    def _import_history(self):
+        source, _ = QFileDialog.getOpenFileName(
+            self, "Import history", str(Path.home()),
+            "History files (*.txt);;All files (*)",
+        )
+        if not source:
+            return
+        dlg = HistoryImportDialog(self, source)
+        if dlg.exec() != QDialog.Accepted or dlg.plan is None:
+            return
+        self._pending_history_import = dlg.plan
+        self._update_history_status()
+
+    def _export_history(self):
+        default = str(Path.home() / "mp3-automaton-history.txt")
+        destination, _ = QFileDialog.getSaveFileName(
+            self, "Export history", default,
+            "Text files (*.txt);;All files (*)",
+        )
+        if not destination:
+            return
+        try:
+            count = app.export_history(Path(destination))
+        except Exception as e:
+            self.history_status.setText(f"Could not export history: {e}")
+            return
+        self.history_status.setText(f"Exported {count} history entries to {destination}.")
 
     def _on_theme_activated(self, index):
         name = self.theme_combo.itemText(index)
@@ -908,6 +1274,9 @@ class SettingsDialog(QDialog):
             row["dot"].setStyleSheet(f"color: {color}; font-size: 16px;")
             row["field"].setStyleSheet(f"color: {color}; font-weight: 600;")
             row["trim"].set_theme(self.main.t)
+            if key == "rating":
+                row["fixed"].set_theme(self.main.t)
+                row["default"].set_theme(self.main.t)
         for combo in self.findChildren(ThemedComboBox):
             combo.set_arrow_color(self.main.t["muted"])
         if not self._loading:
@@ -925,14 +1294,9 @@ class SettingsDialog(QDialog):
             elif spec["source"] == "filename":
                 filename_key = key
         chips = []
-        skip = evaluation["skip_folders"]
         for index, folder in enumerate(evaluation["folders"], start=1):
             value = escape(folder)
-            if index <= skip:
-                chips.append(
-                    f'<span style="color:{t["muted"]}"><s>Folder {index}: {value}</s></span>'
-                )
-            elif index in folder_to_key:
+            if index in folder_to_key:
                 key = folder_to_key[index]
                 label = escape(app.METADATA_FIELD_LABELS[key])
                 chips.append(
@@ -966,6 +1330,14 @@ class SettingsDialog(QDialog):
             return "Auto DKM"
         return {"filename": "Filename", "fixed": "Fixed value"}.get(source, source)
 
+    def _format_result_value(self, key, value):
+        if key == "rating":
+            return (
+                f'{escape(app.rating_stars_text(value))} '
+                f'<span style="color:{self.main.t["muted"]}">({escape(str(value))})</span>'
+            )
+        return escape(str(value))
+
     def _render_result_html(self, evaluation, colors):
         t = self.main.t
         lines = []
@@ -981,13 +1353,13 @@ class SettingsDialog(QDialog):
             elif status == "ok":
                 lines.append(
                     f'<span style="color:{color}; font-weight:600">● {field}:</span> '
-                    f'{escape(str(entry["value"]))} '
+                    f'{self._format_result_value(key, entry["value"])} '
                     f'<span style="color:{t["muted"]}">({escape(self._source_label(key, entry))})</span>'
                 )
             elif status == "fallback":
                 lines.append(
                     f'<span style="color:{color}; font-weight:600">● {field}:</span> '
-                    f'{escape(str(entry["value"]))} '
+                    f'{self._format_result_value(key, entry["value"])} '
                     f'<span style="color:{t["amber"]}">(default fallback — '
                     f'{escape(entry["message"])})</span>'
                 )
@@ -1024,6 +1396,8 @@ class SettingsDialog(QDialog):
         if not self.watch_edit.is_valid():
             self._set_hint("Watch folder does not exist.", error=True)
             return
+        self._watch_timer.stop()
+        self._refresh_sample()
         errors = app.validate_metadata_config(self._collect_config())
         if errors:
             self._set_hint("\n".join(errors), error=True)
@@ -1035,11 +1409,18 @@ class SettingsDialog(QDialog):
         super().reject()
 
     def values(self):
+        sample_file = (
+            str(self._sample_path)
+            if self._sample_explicit and self._sample_path is not None
+            else None
+        )
         return dict(
             watch_dir=self.watch_edit.path(),
             interval=self.interval_stepper.value(),
             theme=self.theme_combo.currentText(),
             metadata=self._collect_config(),
+            sample_file=sample_file,
+            history_import=self._pending_history_import,
         )
 
 
@@ -1063,6 +1444,9 @@ class MainWindow(QMainWindow):
         theme = self.settings.value("theme", DEFAULT_THEME)
         self.theme_name = theme if theme in THEMES else DEFAULT_THEME
 
+        self._is_running = False
+        self._stopping = False
+        self._closing = False
         self.worker = Worker()
         self.thread = QThread()
         self.worker.moveToThread(self.thread)
@@ -1104,6 +1488,7 @@ class MainWindow(QMainWindow):
             self._set_watch_dir(v["watch_dir"])
             self._refresh_watch_label()
         app.save_metadata_config(v["metadata"])
+        app.save_sample_file(v["sample_file"])
         self.interval_stepper.setValue(v["interval"])
         self._apply_interval(v["interval"])
         self.apply_theme(v["theme"])
@@ -1111,6 +1496,19 @@ class MainWindow(QMainWindow):
         self.settings.setValue("watch_dir", str(app.watch_dir))
         self.settings.setValue("interval", int(v["interval"]))
         self.settings.setValue("theme", v["theme"])
+        if v.get("history_import"):
+            try:
+                result = app.apply_history_import(v["history_import"])
+            except Exception as e:
+                self._log(f"History import failed: {e}", self.t["red"])
+            else:
+                message = (
+                    f"History import: {result['added']} added, "
+                    f"{result['duplicates']} duplicate(s) skipped"
+                )
+                if result.get("remapped"):
+                    message += f", {result['remapped']} remapped"
+                self._log(message, self.t["green"] if result["added"] else self.t["muted"])
         self._log(f"Settings saved — scan every {v['interval']}s, theme {v['theme']}",
                   self.t["green"])
 
@@ -1155,7 +1553,7 @@ class MainWindow(QMainWindow):
         title.setAttribute(Qt.WA_TransparentForMouseEvents)
         tb.addWidget(title)
         tb.addStretch()
-        self.badge = _badge("●  OFF", False)
+        self.badge = _badge("●  OFF", "off")
         self.badge.setAttribute(Qt.WA_TransparentForMouseEvents)
         tb.addWidget(self.badge)
         self.settings_btn = QPushButton("⚙  Settings")
@@ -1290,15 +1688,41 @@ class MainWindow(QMainWindow):
         sb.setValue(sb.maximum())
 
     # ---------- slots ----------
-    def _on_status(self, running):
-        self.badge.setText("●  RUNNING" if running else "●  OFF")
-        self.badge.setObjectName("badgeOn" if running else "badgeOff")
+    def _set_badge(self, text, state):
+        self.badge.setText(text)
+        self.badge.setObjectName({"on": "badgeOn", "stopping": "badgeStopping"}.get(state, "badgeOff"))
         self.badge.style().unpolish(self.badge)
         self.badge.style().polish(self.badge)
-        self.start_btn.setEnabled(not running)
-        self.stop_btn.setEnabled(running)
-        self.dir_btn.setEnabled(not running)
-        self.settings_btn.setEnabled(not running)  # settings change folders; stop first
+
+    def _begin_stopping(self):
+        self._stopping = True
+        self._set_badge("●  STOPPING", "stopping")
+        self.stop_btn.setText("■  Stopping…")
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(False)
+        self.dir_btn.setEnabled(False)
+        self.settings_btn.setEnabled(False)
+
+    def _on_status(self, running):
+        self._is_running = bool(running)
+        if running:
+            self._stopping = False
+            self._set_badge("●  RUNNING", "on")
+            self.start_btn.setEnabled(False)
+            self.stop_btn.setEnabled(True)
+            self.stop_btn.setText("■  Stop")
+            self.dir_btn.setEnabled(False)
+            self.settings_btn.setEnabled(False)  # settings change folders; stop first
+        else:
+            self._stopping = False
+            self._set_badge("●  OFF", "off")
+            self.start_btn.setEnabled(not self._closing)
+            self.stop_btn.setEnabled(False)
+            self.stop_btn.setText("■  Stop")
+            self.dir_btn.setEnabled(not self._closing)
+            self.settings_btn.setEnabled(not self._closing)
+            if self._closing:
+                QTimer.singleShot(0, self.close)
 
     def _toggle_maximize(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
@@ -1316,9 +1740,16 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(app.watch_dir.resolve())))
 
     def _on_start(self):
+        if self._is_running or self._stopping or self._closing:
+            return
+        self.start_btn.setEnabled(False)
         self.start_requested.emit()
 
     def _on_stop(self):
+        if self._stopping or not self._is_running:
+            return
+        self._begin_stopping()
+        self.worker.request_stop()
         self.stop_requested.emit()
 
     def _append_log(self, line):
@@ -1328,9 +1759,20 @@ class MainWindow(QMainWindow):
         self._log("ERROR\n" + text, self.t["red"])
 
     def closeEvent(self, event):
-        QMetaObject.invokeMethod(
-            self.worker, "shutdown", Qt.BlockingQueuedConnection
-        )
+        if self._is_running or self._stopping:
+            if not self._closing:
+                self._closing = True
+                self._begin_stopping()
+                self.worker.request_stop()
+                self.stop_requested.emit()
+            event.ignore()
+            return
+        self.worker.request_stop()
         self.thread.quit()
-        self.thread.wait(3000)
+        if not self.thread.wait(3000):
+            self._closing = True
+            event.ignore()
+            QTimer.singleShot(100, self.close)
+            return
+        self._closing = False
         super().closeEvent(event)
